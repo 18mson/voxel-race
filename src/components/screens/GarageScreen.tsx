@@ -1,20 +1,39 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AccessorySlot, CarCosmetics, CarId, CarPalette, CarSpec, TireId } from '../../game/types';
-import { carUnlockDef, isCarUnlocked } from '../../game/progression';
-import styles from '../progression.module.css';
-import customStyles from '../garageCustom.module.css';
-import TirePicker from '../TirePicker';
-import { CARS, CAR_COLORS, CAR_ORDER, deriveCarRole, getCarPalette } from '../../game/data/cars';
+import { isCarUnlocked } from '../../game/progression';
+import { CARS, CAR_COLORS, CAR_ORDER, getCarPalette } from '../../game/data/cars';
 import { applyCosmetics } from '../../game/data/cosmetics';
 import CarThumb from '../CarThumb';
-import { CustomizeIcon } from '../ActionIcons';
-import CarTechSpecs from '../CarTechSpecs';
-import ColorSwatchPicker from '../ColorSwatchPicker';
-import GarageHudHeader from '../GarageHudHeader';
+import PixelButton from '../PixelButton';
 import StatBars from '../StatBars';
-import GarageOrbitStage from '../GarageOrbitStage';
+
+const CARD_LEFT_CQW = ['7cqw', '20.6cqw', '34cqw', '47.5cqw', '61cqw'] as const;
+
+function PixelLeftArrowIcon() {
+  return (
+    <svg className="garage-px-back-icon" viewBox="0 0 12 10" fill="none" aria-hidden="true">
+      <path
+        d="M5 0H6V2H4V4H12V6H4V8H6V10H5V9H4V8H3V7H2V6H1V5H0V4H1V3H2V2H3V1H4V0H5Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function PixelLockIcon() {
+  return (
+    <svg className="garage-px-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M7 11V8a5 5 0 0 1 10 0v3h1.5a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 18.5 21h-13A1.5 1.5 0 0 1 4 19.5v-7A1.5 1.5 0 0 1 5.5 11H7Zm2 0h6V8a3 3 0 0 0-6 0v3Zm3 3.5a1.5 1.5 0 0 0-.75 2.8V19h1.5v-1.7a1.5 1.5 0 0 0-.75-2.8Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
 
 export default function GarageScreen({
   selectedCarId,
@@ -25,12 +44,8 @@ export default function GarageScreen({
   onStart,
   xp = 0,
   unlocks,
-  selectedTire = 'standard',
-  onSelectTire,
   cosmetics,
   accessories,
-  garageUnlocked = false,
-  onOpenCustomize,
   onShowcaseChange,
   onOrbit,
 }: {
@@ -45,286 +60,250 @@ export default function GarageScreen({
   garageUnlocked?: boolean;
   onOpenCustomize?: () => void;
   onShowcaseChange?: (showcase: { carId: CarId; palette: CarPalette; number: number }) => void;
-  onOrbit?: (deltaYaw: number, deltaPitch: number) => void;
+  onOrbit?: (dx: number, dy: number) => void;
   onSelect: (id: CarId) => void;
   onSelectColor: (id: CarId, colorIndex: number) => void;
   onBack: () => void;
   onStart: () => void;
 }) {
-  // A locked car can be previewed (to tempt the player) but never selected.
-  const [previewId, setPreviewId] = useState<CarId | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
+  const progress = { xp, unlocks };
+  const initialIdx = Math.max(0, CAR_ORDER.indexOf(selectedCarId));
+  const [pageStart, setPageStart] = useState(() =>
+    Math.max(0, Math.min(CAR_ORDER.length - 5, initialIdx - 2)),
+  );
+  const [dragging, setDragging] = useState(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
-  const syncScrollState = useCallback(() => {
-    const el = gridRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
-  }, []);
-
-  useEffect(() => {
-    syncScrollState();
-    const el = gridRef.current;
-    if (!el) return;
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncScrollState) : null;
-    ro?.observe(el);
-    window.addEventListener('resize', syncScrollState);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', syncScrollState);
-    };
-  }, [syncScrollState]);
-
-  const scrollCars = (dir: -1 | 1) => {
-    const el = gridRef.current;
-    if (!el) return;
-    const step = Math.max(220, Math.round(el.clientWidth * 0.72));
-    el.scrollBy({ left: dir * step, behavior: 'smooth' });
-  };
-
-  const hasOverflow = canScrollLeft || canScrollRight;
-  const shownId: CarId = previewId ?? selectedCarId;
-  const lockLevel = (id: CarId): number | null =>
-    isCarUnlocked(id, { xp, unlocks }) ? null : (carUnlockDef(id)?.level ?? null);
-  const shownLockLevel = lockLevel(shownId);
-
-  const activeColorIndex = selectedColors[shownId] ?? 0;
-  const selected: CarSpec = {
-    ...CARS[shownId],
-    palette: applyCosmetics(getCarPalette(shownId, activeColorIndex), cosmetics?.[shownId], accessories?.[shownId]),
-  };
-  const colorOptions = CAR_COLORS[shownId];
-  const orderedCars = [...CAR_ORDER].sort((a, b) => {
-    const la = lockLevel(a) ?? 0;
-    const lb = lockLevel(b) ?? 0;
-    if (la === lb) return 0;
-    if (la === 0) return -1;
-    if (lb === 0) return 1;
-    return la - lb;
-  });
+  const selectedCar = CARS[selectedCarId];
+  const colorOptions = CAR_COLORS[selectedCarId];
+  const activeColorIndex = Math.max(
+    0,
+    Math.min(colorOptions.length - 1, selectedColors[selectedCarId] ?? 0),
+  );
+  const activeColor = colorOptions[activeColorIndex];
+  const effectivePalette = useMemo(
+    () =>
+      applyCosmetics(
+        getCarPalette(selectedCarId, activeColorIndex),
+        cosmetics?.[selectedCarId],
+        accessories?.[selectedCarId],
+      ),
+    [selectedCarId, activeColorIndex, cosmetics, accessories],
+  );
 
   useEffect(() => {
     onShowcaseChange?.({
-      carId: shownId,
-      palette: selected.palette,
-      number: selected.number ?? 1,
+      carId: selectedCarId,
+      palette: effectivePalette,
+      number: selectedCar.number ?? 95,
     });
-  }, [shownId, selected.palette, selected.number, onShowcaseChange]);
+  }, [selectedCarId, effectivePalette, selectedCar.number, onShowcaseChange]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      const active = document.activeElement as HTMLElement | null;
-      const inCarCard = Boolean(active?.classList.contains('car-card'));
-      const inTopOrPicker = Boolean(
-        active?.closest('.screen-heading-row, .color-swatches, .tire-picker'),
-      );
+  const maxStart = Math.max(0, CAR_ORDER.length - 5);
+  const clampedStart = Math.min(pageStart, maxStart);
+  const visibleCars = CAR_ORDER.slice(clampedStart, clampedStart + 5);
 
-      if (event.key === 'Enter' && !inTopOrPicker && shownLockLevel == null) {
-        event.preventDefault();
-        onStart();
-        return;
+  const handleOrbitDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onOrbit) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    setDragging(true);
+  };
+
+  const handleOrbitMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragging || !lastPointerRef.current || !onOrbit) return;
+    const dx = event.clientX - lastPointerRef.current.x;
+    const dy = event.clientY - lastPointerRef.current.y;
+    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    onOrbit(dx, dy);
+  };
+
+  const handleOrbitUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragging) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore if capture was already released
       }
-
-      if ((inCarCard || !inTopOrPicker) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key.toLowerCase() === 'a' || event.key.toLowerCase() === 'd')) {
-        const dir = event.key === 'ArrowLeft' || event.key.toLowerCase() === 'a' ? -1 : 1;
-        const idx = orderedCars.indexOf(shownId);
-        if (idx === -1) return;
-        const nextIdx = (idx + dir + orderedCars.length) % orderedCars.length;
-        const nextId = orderedCars[nextIdx];
-        if (!nextId) return;
-        event.preventDefault();
-        const need = lockLevel(nextId);
-        if (need != null) {
-          setPreviewId(nextId);
-        } else {
-          setPreviewId(null);
-          onSelect(nextId);
-        }
-        const prevFocused = document.querySelectorAll<HTMLElement>('[data-nav-focus="true"]');
-        for (const el of prevFocused) {
-          el.removeAttribute('data-nav-focus');
-        }
-        const cards = gridRef.current?.querySelectorAll<HTMLButtonElement>('.car-card');
-        const nextCard = cards?.[nextIdx];
-        if (nextCard) {
-          nextCard.focus({ preventScroll: true });
-          nextCard.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  });
+    }
+    setDragging(false);
+    lastPointerRef.current = null;
+  };
 
   return (
     <section
-      className={`screen ${customStyles.hudScreen}`}
+      className="screen garage-px-screen"
       data-menu-scope="active"
       aria-labelledby="garage-heading"
     >
-      <GarageOrbitStage
-        className={customStyles.orbitStage}
-        label={`Ruangan garasi 3D ${selected.name}, geser untuk memutar kamera`}
-        onOrbit={onOrbit}
-      />
+      <h2 id="garage-heading" className="sr-only">
+        Select Car
+      </h2>
 
-      <div className={customStyles.hudTop}>
-        <GarageHudHeader
-          headingId="garage-heading"
-          eyebrow="Langkah 1 / 2 · Pilih mobil"
-          title={selected.name}
-          number={selected.number ?? 1}
-          role={deriveCarRole(selected)}
-          onBack={onBack}
-          actions={
-            <>
-              {onOpenCustomize && (
-                <button
-                  className="btn btn-icon-only"
-                  type="button"
-                  disabled={!garageUnlocked || previewId != null}
-                  title={
-                    !garageUnlocked
-                      ? 'Garasi terbuka di Level 3'
-                      : previewId != null
-                        ? 'Pilih mobil yang sudah terbuka dulu'
-                        : 'Kustomisasi jendela, velg, dan aksesori mobil ini'
-                  }
-                  aria-label={
-                    !garageUnlocked
-                      ? 'Garasi terkunci, capai Level 3'
-                      : previewId != null
-                        ? 'Garasi nonaktif: pilih mobil yang sudah terbuka dulu'
-                        : `Kustomisasi ${selected.name}`
-                  }
-                  onClick={onOpenCustomize}
-                  data-nav
-                >
-                  <CustomizeIcon />
-                </button>
-              )}
+      {onOrbit && (
+        <div
+          className="garage-px-orbit"
+          data-dragging={dragging}
+          aria-hidden="true"
+          onPointerDown={handleOrbitDown}
+          onPointerMove={handleOrbitMove}
+          onPointerUp={handleOrbitUp}
+          onPointerCancel={handleOrbitUp}
+        />
+      )}
+
+      <div className="garage-px-stage">
+        <PixelButton
+          wrapClassName="garage-px-back-wrap"
+          btnClassName="garage-px-back-btn"
+          ariaLabel="Kembali ke menu utama"
+          onClick={onBack}
+          gamepadBack
+        >
+          <span className="garage-px-back-content">
+            <PixelLeftArrowIcon />
+            <span>BACK</span>
+          </span>
+        </PixelButton>
+
+        <Image
+          src="/ui/select-car-title.png"
+          width={841}
+          height={131}
+          priority
+          alt="Select Car"
+          className="garage-px-title-img"
+        />
+
+        <aside className="garage-px-stat-wrap" aria-label={`Statistik ${selectedCar.name}`}>
+          <div className="garage-px-stat-outline">
+            <div className="garage-px-stat-inner">
+              <div className="garage-px-stat-header">
+                <h3>{selectedCar.name}</h3>
+                <span>{activeColor.label}</span>
+              </div>
+
+              <div className="garage-px-stat-body">
+                <StatBars car={selectedCar} segmented />
+
+                <div className="garage-px-divider" aria-hidden="true" />
+
+                <div className="garage-px-color-section">
+                  <span className="garage-px-color-label">COLOR</span>
+                  <div className="garage-px-swatches" role="group" aria-label="Pilih warna mobil">
+                    {colorOptions.slice(0, 4).map((opt, idx) => {
+                      const active = idx === activeColorIndex;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className="garage-px-swatch-wrap"
+                          data-active={active}
+                          aria-label={`Warna ${opt.label}`}
+                          aria-pressed={active}
+                          onClick={() => onSelectColor(selectedCarId, idx)}
+                        >
+                          <span
+                            className="garage-px-swatch-box"
+                            style={{
+                              background: `linear-gradient(135deg, ${opt.palette.body} 62%, ${opt.palette.stripe} 62%)`,
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <PixelButton
+          wrapClassName="garage-px-arrow-left"
+          btnClassName="garage-px-arrow-btn"
+          ariaLabel="Geser daftar mobil ke kiri"
+          disabled={clampedStart <= 0}
+          onClick={() => setPageStart((s) => Math.max(0, s - 1))}
+        >
+          &#8249;
+        </PixelButton>
+
+        {visibleCars.map((id, slotIdx) => {
+          const baseCar = CARS[id];
+          const unlocked = isCarUnlocked(id, progress);
+          const isSelected = id === selectedCarId;
+          const colorIdx = selectedColors[id] ?? 0;
+          const thumbPalette = applyCosmetics(
+            getCarPalette(id, colorIdx),
+            cosmetics?.[id],
+            accessories?.[id],
+          );
+          const thumbCar: CarSpec = { ...baseCar, palette: thumbPalette };
+          return (
+            <div
+              key={id}
+              className="garage-px-card-wrap"
+              style={{ left: CARD_LEFT_CQW[slotIdx] }}
+              data-selected={isSelected}
+            >
               <button
-                className="btn btn-primary screen-heading-cta"
                 type="button"
-                disabled={shownLockLevel != null}
-                title={shownLockLevel != null ? `Capai Level ${shownLockLevel} untuk memakai ${selected.name}` : undefined}
+                className="garage-px-card"
+                data-selected={isSelected}
+                data-locked={!unlocked}
+                disabled={!unlocked}
+                aria-pressed={isSelected}
+                aria-label={unlocked ? baseCar.name : `${baseCar.name} terkunci`}
                 onClick={() => {
-                  if (shownLockLevel != null) return;
-                  onStart();
+                  if (!unlocked) return;
+                  onSelect(id);
                 }}
                 data-nav
               >
-                Kembali ke rute gunung
+                <span className="garage-px-card-outline" aria-hidden="true" />
+                <span className="garage-px-card-fill" aria-hidden="true" />
+                <span className="garage-px-card-visual">
+                  <CarThumb
+                    car={thumbCar}
+                    number={baseCar.number}
+                    staticView
+                    autoRotate={false}
+                    scale={3}
+                  />
+                  {!unlocked && (
+                    <span className="garage-px-card-lock">
+                      <PixelLockIcon />
+                    </span>
+                  )}
+                </span>
+                <span className="garage-px-card-strip">
+                  {unlocked ? baseCar.name : 'LOCKED'}
+                </span>
               </button>
-            </>
-          }
-        />
+            </div>
+          );
+        })}
 
-        <aside className={`panel ${customStyles.hudInfoCard}`} aria-label={`Detail ${selected.name}`}>
-          <div className={customStyles.hudInfoHead}>
-            <span className="label">
-              {shownLockLevel == null ? `${selected.kind}` : `Terkunci · Level ${shownLockLevel}`}
-            </span>
-            <span className="label">{colorOptions[activeColorIndex]?.label ?? colorOptions[0].label}</span>
-          </div>
+        <PixelButton
+          wrapClassName="garage-px-arrow-right"
+          btnClassName="garage-px-arrow-btn"
+          ariaLabel="Geser daftar mobil ke kanan"
+          disabled={clampedStart >= maxStart}
+          onClick={() => setPageStart((s) => Math.min(maxStart, s + 1))}
+        >
+          &#8250;
+        </PixelButton>
 
-          <ColorSwatchPicker
-            options={colorOptions}
-            activeIndex={activeColorIndex}
-            ariaLabel={`Variasi warna ${selected.name}`}
-            disabled={shownLockLevel != null}
-            onSelect={(index) => onSelectColor(shownId, index)}
-          />
-
-          <StatBars car={selected} compact />
-          <CarTechSpecs car={selected} />
-
-          {shownLockLevel != null && (
-            <p className={styles.lockStageBadge} role="status">
-              Capai Level {shownLockLevel} untuk membuka {selected.name}.
-            </p>
-          )}
-        </aside>
-      </div>
-
-      <div className={`panel ${customStyles.bottomDock}`}>
-        {onSelectTire && (
-          <div className={customStyles.dockSubRow}>
-            <TirePicker selectedTire={selectedTire} xp={xp} unlocks={unlocks} onSelect={onSelectTire} />
-          </div>
-        )}
-
-        <div className="car-carousel">
-          {hasOverflow && (
-            <button
-              type="button"
-              className="car-carousel-btn car-carousel-prev"
-              aria-label="Geser daftar mobil ke kiri"
-              disabled={!canScrollLeft}
-              onClick={() => scrollCars(-1)}
-            >
-              <span aria-hidden="true">&#9664;</span>
-            </button>
-          )}
-          <div
-            ref={gridRef}
-            className="car-grid"
-            role="group"
-            aria-label="Daftar mobil"
-            onScroll={syncScrollState}
-          >
-            {orderedCars.map((id) => {
-              const car = CARS[id];
-              const selectedCard = id === selectedCarId && previewId == null;
-              const needLevel = lockLevel(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={needLevel == null ? 'car-card' : `car-card ${styles.lockedCard}`}
-                  data-selected={selectedCard}
-                  data-locked={needLevel != null}
-                  aria-pressed={selectedCard}
-                  onClick={() => {
-                    if (needLevel != null) {
-                      setPreviewId(id);
-                      return;
-                    }
-                    setPreviewId(null);
-                    onSelect(id);
-                  }}
-                  data-nav
-                >
-                  <span className="car-card-visual">
-                    <CarThumb car={car} number={car.number ?? 1} scale={3} staticView />
-                  </span>
-                  <span className="car-card-top">
-                    <strong>{car.name}</strong>
-                    <span>#{car.number ?? 1}</span>
-                  </span>
-                  <span className="car-card-state">
-                    {needLevel != null ? `Level ${needLevel}` : selectedCard ? 'Terpilih' : car.kind}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {hasOverflow && (
-            <button
-              type="button"
-              className="car-carousel-btn car-carousel-next"
-              aria-label="Geser daftar mobil ke kanan"
-              disabled={!canScrollRight}
-              onClick={() => scrollCars(1)}
-            >
-              <span aria-hidden="true">&#9654;</span>
-            </button>
-          )}
-        </div>
+        <PixelButton
+          variant="track"
+          active
+          wrapClassName="garage-px-track-wrap"
+          btnClassName="garage-px-track-btn"
+          onClick={onStart}
+        >
+          TRACK
+        </PixelButton>
       </div>
     </section>
   );

@@ -27,6 +27,7 @@ export default function PixelButton({
   children,
   active = false,
   showArrow = false,
+  variant = 'default',
   wrapClassName = '',
   btnClassName = '',
   disabled = false,
@@ -41,6 +42,7 @@ export default function PixelButton({
   children: ReactNode;
   active?: boolean;
   showArrow?: boolean;
+  variant?: 'default' | 'track';
   wrapClassName?: string;
   btnClassName?: string;
   disabled?: boolean;
@@ -53,12 +55,15 @@ export default function PixelButton({
   gamepadBack?: boolean;
 }) {
   return (
-    <div className={`title-px-wrap ${wrapClassName}`} data-active={active}>
+    <div
+      className={`title-px-wrap ${variant === 'track' ? 'title-px-wrap--track' : ''} ${wrapClassName}`}
+      data-active={active}
+    >
       {showArrow && active && <PixelGoldArrow />}
       <button
         ref={buttonRef}
         type="button"
-        className={`title-px-btn ${btnClassName}`}
+        className={`title-px-btn ${variant === 'track' ? 'title-px-btn--track' : ''} ${btnClassName}`}
         data-active={active}
         disabled={disabled}
         title={title}
