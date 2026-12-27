@@ -271,6 +271,11 @@ export class ChunkMeshManager {
   private readonly pendingJobs = new Map<number, { key: number; lod: 0 | 1 }>();
   private worker: Worker | null = null;
   private nextJobId = 1;
+  private overviewRadius = false;
+
+  setOverviewRadius(enabled: boolean): void {
+    this.overviewRadius = enabled;
+  }
   private readonly chunkOriginY: number;
   /** Chunk keys inside the Base Camp terrace zone (mobile gets 2wu hill steps there). */
   private readonly terraceChunkKeys: ReadonlySet<number> | null;
@@ -467,7 +472,8 @@ export class ChunkMeshManager {
     const focusChY = Math.floor(focusWorldY / (CHUNK_SIZE * this.grid.voxelXYSizeWu));
 
     const chunkScale = 2 / this.grid.voxelXYSizeWu;
-    const viewR = Math.max(4, Math.round(this.profile.chunkViewRadiusChunks * chunkScale));
+    const baseViewR = Math.max(4, Math.round(this.profile.chunkViewRadiusChunks * chunkScale));
+    const viewR = this.overviewRadius ? Math.max(baseViewR, 28) : baseViewR;
     const lodR = Math.max(2, Math.round(this.profile.lodDistanceChunks * chunkScale));
     const budget = forceBudget ?? this.profile.remeshBudgetPerFrame;
 

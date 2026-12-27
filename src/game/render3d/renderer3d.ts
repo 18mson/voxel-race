@@ -98,6 +98,12 @@ export class Renderer3D {
   private attractCamLook = new THREE.Vector3();
   private attractInitialized = false;
   private attractViewMode: 'corner' | 'track-overview' = 'corner';
+  private overviewFogSaved: {
+    sceneNear: number;
+    sceneFar: number;
+    shaderNear: number;
+    shaderFar: number;
+  } | null = null;
   private readonly editorRaycaster = new THREE.Raycaster();
   private readonly editorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ROAD_Y);
   private readonly editorHit = new THREE.Vector3();
@@ -1379,7 +1385,23 @@ export class Renderer3D {
     this.renderer.render(this.scene, this.cameraRig.camera);
   }
 
+  private restoreOverviewSettings(): void {
+    this.world.chunks.setOverviewRadius(false);
+    if (!this.overviewFogSaved) return;
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.near = this.overviewFogSaved.sceneNear;
+      fog.far = this.overviewFogSaved.sceneFar;
+    }
+    this.world.chunks.uniforms.uFogNear.value = this.overviewFogSaved.shaderNear;
+    this.world.chunks.uniforms.uFogFar.value = this.overviewFogSaved.shaderFar;
+    this.overviewFogSaved = null;
+  }
+
   setAttractViewMode(mode: 'corner' | 'track-overview'): void {
+    if (mode !== 'track-overview') {
+      this.restoreOverviewSettings();
+    }
     this.attractViewMode = mode;
   }
 
@@ -1388,6 +1410,9 @@ export class Renderer3D {
     this.attractViewMode = 'track-overview';
     this.renderAttract(0, 0);
     const url = this.canvas.toDataURL('image/jpeg', 0.88);
+    if (prevMode !== 'track-overview') {
+      this.restoreOverviewSettings();
+    }
     this.attractViewMode = prevMode;
     return url;
   }
@@ -1400,6 +1425,25 @@ export class Renderer3D {
     this.world.updateRacingLine(0, 0, 0, 0, false);
 
     if (this.attractViewMode === 'track-overview') {
+      const fog = this.scene.fog as THREE.Fog | null;
+      if (!this.overviewFogSaved) {
+        this.overviewFogSaved = {
+          sceneNear: fog ? fog.near : VISUAL_CONFIG.fog.near,
+          sceneFar: fog ? fog.far : VISUAL_CONFIG.fog.far,
+          shaderNear: this.world.chunks.uniforms.uFogNear.value,
+          shaderFar: this.world.chunks.uniforms.uFogFar.value,
+        };
+      }
+      // Push fog well past the entire circuit so the overhead Select Track view never fades into sky color.
+      if (fog) {
+        fog.color.copy(this.clearFogColor);
+        fog.near = 2200;
+        fog.far = 4800;
+      }
+      this.world.chunks.uniforms.uFogNear.value = 2200;
+      this.world.chunks.uniforms.uFogFar.value = 4800;
+      this.world.chunks.setOverviewRadius(true);
+
       const lookX = toSceneX(1650);
       const lookZ = toSceneZ(1360);
       const lookOverview = new THREE.Vector3(lookX, ROAD_Y + 6, lookZ);
@@ -1425,6 +1469,7 @@ export class Renderer3D {
       this.renderer.render(this.scene, this.cameraRig.camera);
       return;
     }
+    this.restoreOverviewSettings();
 
     const clock = this.reducedMotion ? 0 : time;
     const baseDistance = this.track.length * this.track.attract.fraction + clock * 36;
@@ -1564,6 +1609,7 @@ export class Renderer3D {
     this.player = player;
     this.carRoot.visible = true;
     this.attractRoot.visible = false;
+    this.restoreOverviewSettings();
     const isPaused = mode === 'paused' || this.photoFrozen;
     const effectiveDt = isPaused ? 0 : dt;
     const worldTime = this.photoFrozen ? 0 : time;
