@@ -117,8 +117,8 @@ export class Renderer3D {
   private garageTargetLook = new THREE.Vector3(0, GARAGE_CAMERA_PRESETS.overview.lookY, 0);
   private garageUserOrbited = false;
   private garageIdleTimer = 0;
-  private readonly garageBgColor = new THREE.Color('#091119');
-  private readonly garageFogColor = new THREE.Color('#091119');
+  private readonly garageBgColor = new THREE.Color('#b6bec6');
+  private readonly garageFogColor = new THREE.Color('#b6bec6');
   private debugReferenceMesh: THREE.Mesh | null = null;
   private debugReferenceTexture: THREE.Texture | null = null;
   private debugReferenceOpacity = 0.45;
@@ -1260,7 +1260,8 @@ export class Renderer3D {
       this.garageCarView = null;
     }
     const view = new CarView(carId, palette, number, false);
-    view.group.position.set(0, 0.12, 0);
+    // octDeck top surface in garageRoom.ts is y = 0.28 + 0.04 = 0.32
+    view.group.position.set(0, 0.32, 0);
     view.group.rotation.y = 0;
     this.garageRoom.turntable.add(view.group);
     this.garageCarView = view;
@@ -1347,16 +1348,13 @@ export class Renderer3D {
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {
       fog.color.copy(this.garageFogColor);
-      fog.near = 26;
-      fog.far = 62;
+      fog.near = 48;
+      fog.far = 115;
     }
     this.renderer.setClearColor(this.garageBgColor, 1);
 
     if (this.garageUserOrbited) {
       this.garageIdleTimer += dt;
-    }
-    if (!this.reducedMotion && this.garageFocus === 'overview' && (!this.garageUserOrbited || this.garageIdleTimer > 3.5)) {
-      this.garageTargetYaw += dt * 0.16;
     }
 
     const alpha = Math.min(1, dt * 8.5);
@@ -1371,8 +1369,8 @@ export class Renderer3D {
     const camZ = this.garageLook.z + Math.sin(this.garageYaw) * cosP * this.garageDist;
     this.cameraRig.camera.position.set(camX, camY, camZ);
     this.cameraRig.camera.lookAt(this.garageLook);
-    const narrowBoost = this.cameraRig.camera.aspect < 1.35 ? Math.min(16, (1.35 - this.cameraRig.camera.aspect) * 24) : 0;
-    this.cameraRig.camera.fov = 44 + narrowBoost;
+    const narrowBoost = this.cameraRig.camera.aspect < 1.35 ? Math.min(14, (1.35 - this.cameraRig.camera.aspect) * 20) : 0;
+    this.cameraRig.camera.fov = 35 + narrowBoost;
     this.cameraRig.camera.updateProjectionMatrix();
 
     this.garageCarView?.updateShowcase(dt);
