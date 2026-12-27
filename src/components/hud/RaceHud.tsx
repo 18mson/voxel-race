@@ -1,54 +1,79 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import styles from '../progression.module.css';
+import Image from 'next/image';
+import { useEffect, useRef } from 'react';
 import { POWERUPS } from '../../game/data/powerups';
-import { type PowerUpId, type RaceSnapshot, type Track } from '../../game/types';
+import type { PowerUpId, RaceSnapshot, Track } from '../../game/types';
 import { formatTime } from '../../game/utils';
+import PixelPanel from '../PixelPanel';
 import TrackMinimap from '../TrackMinimap';
 import CountdownSprite from './CountdownSprite';
 
-function PowerUpIcon({ id }: { id: PowerUpId }) {
-  switch (id) {
-    case 'nitro':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M13 2L4 14H11L10 22L20 10H13L13 2Z" fill="currentColor" />
-        </svg>
-      );
-    case 'shunt':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3L19 14H14V21H10V14H5L12 3Z" fill="currentColor" />
-        </svg>
-      );
-    case 'shield':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3L20 6.5V12.5C20 17 16.6 20.4 12 22C7.4 20.4 4 17 4 12.5V6.5L12 3Z" fill="none" stroke="currentColor" strokeWidth="2.4" />
-        </svg>
-      );
-    case 'barge':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" />
-          <rect x="9" y="9" width="6" height="6" fill="currentColor" />
-        </svg>
-      );
-    case 'mine':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="7" y="7" width="10" height="10" fill="currentColor" />
-          <path d="M12 2V5M12 19V22M2 12H5M19 12H22" stroke="currentColor" strokeWidth="2.4" />
-        </svg>
-      );
-    case 'repair':
-      return (
-        <svg className="arcade-slot-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10 4H14V10H20V14H14V20H10V14H4V10H10V4Z" fill="currentColor" />
-        </svg>
-      );
+const SPEED_SEGMENTS = 12;
+const NITRO_SEGMENTS = 10;
+
+function PixelPauseIcon() {
+  return (
+    <svg className="hud-px-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z" />
+    </svg>
+  );
+}
+
+function PixelCameraIcon() {
+  return (
+    <svg className="hud-px-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M4 5h4v2H4zm4-2h8v2H8zm8 2h4v2h-4zM2 7h2v12H2zm2 12h16v2H4zM20 7h2v12h-2zM10 8h4v2h-4zm0 6h4v2h-4zm-2-4h2v4H8zm6 0h2v4h-2z" />
+    </svg>
+  );
+}
+
+function PixelReloadIcon() {
+  return (
+    <svg className="hud-px-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2z" />
+      <path d="M4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2z" />
+      <path d="M20 18H4v-2h16z" />
+    </svg>
+  );
+}
+
+function PowerUpPixelIcon({ id }: { id: PowerUpId }) {
+  if (id === 'nitro') {
+    return <Image src="/ui/hud/lightning.png" width={96} height={96} alt="" className="hud-px-pu-img" />;
   }
+  if (id === 'shunt') {
+    return <Image src="/ui/hud/rocket.png" width={96} height={96} alt="" className="hud-px-pu-img" />;
+  }
+  if (id === 'shield') {
+    return <Image src="/ui/hud/shield.png" width={96} height={96} alt="" className="hud-px-pu-img" />;
+  }
+  if (id === 'barge') {
+    return (
+      <svg className="hud-px-pu-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M1 1h14v2H1zM1 13h14v2H1zM1 3h2v10H1zM13 3h2v10h-2zM5 5h6v6H5z" color="#e879f9" />
+      </svg>
+    );
+  }
+  if (id === 'mine') {
+    return (
+      <svg className="hud-px-pu-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M7 1h2v3H7zM7 12h2v3H7zM1 7h3v2H1zM12 7h3v2h-3zM4 4h8v8H4z" color="#f87171" />
+        <rect x="6" y="6" width="4" height="4" fill="#fef08a" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="hud-px-pu-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M6 2h4v4h4v4h-4v4H6v-4H2V6h4V2z" color="#4ade80" />
+    </svg>
+  );
+}
+
+function segmentColor(index: number): string {
+  if (index < 6) return '#86df4f';
+  if (index < 9) return '#f6e94f';
+  return '#f84c44';
 }
 
 export default function RaceHud({
@@ -70,354 +95,267 @@ export default function RaceHud({
   isOnline?: boolean;
   pingMs?: number | null;
 }) {
-  const nextGateForFlash = snapshot?.nextGateIndex ?? 0;
-  const [gateFlash, setGateFlash] = useState(false);
+  // High-frequency values updated directly via refs (zero extra React re-renders per frame)
+  const timerValueRef = useRef<HTMLSpanElement>(null);
+  const speedValueRef = useRef<HTMLSpanElement>(null);
+  const gearValueRef = useRef<HTMLSpanElement>(null);
+  const nitroSegRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const speedSegRefs = useRef<(SVGPathElement | null)[]>([]);
+
   useEffect(() => {
-    if (nextGateForFlash <= 0) return;
-    setGateFlash(true);
-    const timer = setTimeout(() => setGateFlash(false), 600);
-    return () => clearTimeout(timer);
-  }, [nextGateForFlash]);
+    if (!snapshot) return;
+    if (timerValueRef.current) {
+      timerValueRef.current.textContent = formatTime(snapshot.time);
+    }
+    const speedKmh = Math.round(snapshot.speed * 0.65);
+    if (speedValueRef.current) {
+      speedValueRef.current.textContent = String(speedKmh);
+    }
+    const gear =
+      speedKmh < 4
+        ? 'N'
+        : speedKmh < 40
+          ? '1'
+          : speedKmh < 75
+            ? '2'
+            : speedKmh < 115
+              ? '3'
+              : speedKmh < 150
+                ? '4'
+                : '5';
+    if (gearValueRef.current) {
+      gearValueRef.current.textContent = gear;
+    }
+
+    const activeSpeedSegs = Math.min(SPEED_SEGMENTS, Math.round((speedKmh / 220) * SPEED_SEGMENTS));
+    for (let i = 0; i < SPEED_SEGMENTS; i += 1) {
+      const el = speedSegRefs.current[i];
+      if (!el) continue;
+      el.setAttribute('fill', i < activeSpeedSegs ? segmentColor(i) : '#3a4b5d');
+    }
+
+    const filledNitro = Math.max(0, Math.min(NITRO_SEGMENTS, Math.round((snapshot.nitro / 100) * NITRO_SEGMENTS)));
+    for (let i = 0; i < NITRO_SEGMENTS; i += 1) {
+      const el = nitroSegRefs.current[i];
+      if (!el) continue;
+      const state = i < filledNitro - 1 ? 'full' : i === filledNitro - 1 ? 'tip' : 'empty';
+      el.dataset.state = state;
+    }
+  }, [snapshot]);
 
   if (!snapshot) return null;
-  const countdown = snapshot.countdown;
-  const nitro = Math.round(snapshot.nitro);
-  const speedKmh = Math.round(snapshot.speed * 0.65);
-  const speedRatio = Math.min(1, speedKmh / 220);
-
-  const gear =
-    speedKmh < 4
-      ? 'N'
-      : speedKmh < 40
-        ? '1'
-        : speedKmh < 75
-          ? '2'
-          : speedKmh < 115
-            ? '3'
-            : speedKmh < 150
-              ? '4'
-              : '5';
-  const rpmRatio =
-    speedKmh < 4
-      ? 0.15
-      : Math.min(1, 0.3 + ((speedKmh % 38) / 38) * 0.68);
-  const arcCircumference = 2 * Math.PI * 42;
-  const maxArc = arcCircumference * 0.72;
-  const speedArcLen = maxArc * speedRatio;
-  const rpmArcLen = maxArc * rpmRatio;
 
   const isExplore = snapshot.mode === 'explore';
-  const isOpenWorld = false;
-  // sprint tracks have no laps: show how far along the run the player is instead
-  const playerRow = snapshot.racers.find((racer) => racer.isPlayer);
-  const nextGateIdx = snapshot.nextGateIndex ?? playerRow?.nextGate ?? 1;
-  const nextCheckpointLabel = 'Checkpoint';
-  const checkpointDenominator = Math.max(1, (snapshot.gateCount ?? 2) - 1);
-  // Checkpoint-pass flash (W6): brief highlight when the target gate advances.
+  const isClassic = snapshot.rulesMode === 'classic';
+  const countdown = snapshot.countdown;
+  const playerRow = snapshot.racers.find((r) => r.isPlayer);
   const runStart = track.startS ?? 0;
   const runEnd = track.finishS ?? track.length;
   const runPercent = snapshot.playerFinished
     ? 100
-    : Math.max(0, Math.min(100, Math.floor((((playerRow?.s ?? 0) - runStart) / Math.max(1, runEnd - runStart)) * 100)));
+    : Math.max(
+        0,
+        Math.min(100, Math.floor((((playerRow?.s ?? 0) - runStart) / Math.max(1, runEnd - runStart)) * 100)),
+      );
+
+  // Build 12 crisp arc segments across 200 degrees (170° -> 370°)
+  const arcSegments = Array.from({ length: SPEED_SEGMENTS }, (_, i) => {
+    const startDeg = 165 + i * (210 / SPEED_SEGMENTS);
+    const endDeg = startDeg + (210 / SPEED_SEGMENTS) - 4;
+    const rad = (d: number) => (d * Math.PI) / 180;
+    const rOut = 48;
+    const rIn = 34;
+    const cx = 60;
+    const cy = 56;
+    const x1 = cx + Math.cos(rad(startDeg)) * rOut;
+    const y1 = cy + Math.sin(rad(startDeg)) * rOut;
+    const x2 = cx + Math.cos(rad(endDeg)) * rOut;
+    const y2 = cy + Math.sin(rad(endDeg)) * rOut;
+    const x3 = cx + Math.cos(rad(endDeg)) * rIn;
+    const y3 = cy + Math.sin(rad(endDeg)) * rIn;
+    const x4 = cx + Math.cos(rad(startDeg)) * rIn;
+    const y4 = cy + Math.sin(rad(startDeg)) * rIn;
+    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${x3.toFixed(1)} ${y3.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${x4.toFixed(1)} ${y4.toFixed(1)} Z`;
+  });
 
   return (
-    <div className="race-hud">
-      {(!isExplore || isOpenWorld) && (
-        <div className="hud-left">
-          {!isExplore && (
-            <div className="hud-plate hud-pos">
-              <span className="hud-label">Posisi</span>
-              <strong>
-                P{snapshot.position}
-                <span className="hud-total">/{snapshot.totalRacers}</span>
-              </strong>
-            </div>
-          )}
-          {isOpenWorld ? (
-            <div
-              className="hud-plate hud-lap"
-              aria-live="polite"
-              style={{
-                transition: 'background-color 0.6s ease-out',
-                backgroundColor: gateFlash ? 'rgba(255, 200, 60, 0.45)' : undefined,
-              }}
-            >
-              <span className="hud-label">Checkpoint</span>
-              <strong>
-                {!snapshot.playerFinished && snapshot.nextGateBearingRad !== undefined && (
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 12 12"
-                    aria-hidden="true"
-                    style={{
-                      verticalAlign: 'middle',
-                      marginRight: 4,
-                      transform: `rotate(${(snapshot.nextGateBearingRad * 180) / Math.PI}deg)`,
-                    }}
-                  >
-                    <path d="M6 1 L11 10 L6 7.5 L1 10 Z" fill="#ffd34d" />
-                  </svg>
-                )}
-                {snapshot.playerFinished ? 'FINIS' : nextCheckpointLabel}
-                {!snapshot.playerFinished && snapshot.nextGateDistanceWu !== undefined && (
-                  <span className="hud-total"> {Math.round(snapshot.nextGateDistanceWu)}m</span>
-                )}
-                <span className="hud-total">
-                  {snapshot.playerFinished
-                    ? ' Selesai'
-                    : ` ${Math.min(nextGateIdx, checkpointDenominator)}/${checkpointDenominator}`}
+    <div className="hud-px-root" role="region" aria-label="HUD Balapan">
+      {/* Top-Left: Position & Lap */}
+      {!isExplore && (
+        <div className="hud-px-tl">
+          <PixelPanel variant="dark" className="hud-px-tl-panel" contentClassName="hud-px-tl-content">
+            <div className="hud-px-metric">
+              <Image src="/ui/hud/trophy.png" width={40} height={40} alt="" className="hud-px-icon-sm" />
+              <div className="hud-px-metric-copy">
+                <span className="hud-px-label">POSISI</span>
+                <span className="hud-px-value hud-px-value--gold">
+                  P{snapshot.position}/{snapshot.totalRacers}
                 </span>
-              </strong>
+              </div>
             </div>
-          ) : track.sprint ? (
-            <div className="hud-plate hud-lap">
-              <span className="hud-label">Jarak</span>
-              <strong>
-                {runPercent}
-                <span className="hud-total">%</span>
-              </strong>
+            <span className="hud-px-sep" aria-hidden="true" />
+            <div className="hud-px-metric">
+              <Image src="/ui/hud/flag.png" width={40} height={40} alt="" className="hud-px-icon-sm" />
+              <div className="hud-px-metric-copy">
+                <span className="hud-px-label">{track.sprint ? 'JARAK' : 'LAP'}</span>
+                <span className="hud-px-value">
+                  {track.sprint ? `${runPercent}%` : `${snapshot.lap}/${snapshot.laps}`}
+                </span>
+              </div>
             </div>
-          ) : (
-            <div className="hud-plate hud-lap">
-              <span className="hud-label">Lap</span>
-              <strong>
-                {snapshot.lap}
-                <span className="hud-total">/{snapshot.laps}</span>
-              </strong>
-            </div>
-          )}
-          {snapshot.weather && (snapshot.weather.rain > 0.04 || snapshot.weather.wetness > 0.2) && (
-            <div className={`hud-plate ${styles.hudWeather}`} aria-live="polite">
-              <span className="hud-label">Cuaca</span>
-              <strong>{snapshot.weather.rain > 0.55 ? 'HUJAN' : snapshot.weather.rain > 0.04 ? 'GERIMIS' : 'BASAH'}</strong>
-            </div>
-          )}
-          {!track.sprint && snapshot.airborne && (
-            <div className="hud-plate hud-lap" role="status" aria-live="polite">
-               <span className="hud-label">Di udara</span>
-              <strong>{Math.round(snapshot.playerZ ?? 0)}m</strong>
-               <span className="hud-total">Siapkan pendaratan</span>
-            </div>
-          )}
-          {!track.sprint && snapshot.landingQuality && !snapshot.airborne && (
-            <div className="hud-plate hud-lap" role="status" aria-live="polite">
-               <span className="hud-label">Pendaratan</span>
-              <strong>{snapshot.landingQuality === 'clean' ? 'CLEAN' : snapshot.landingQuality === 'rough' ? 'ROUGH' : 'FAILED'}</strong>
-            </div>
-          )}
+          </PixelPanel>
         </div>
       )}
 
-      <div className="hud-top-center">
-        <button
-          className="btn btn-icon pause-button hud-action-btn"
-          type="button"
-          onClick={onPause}
-          aria-label={isExplore ? 'Kembali ke menu utama (Esc)' : 'Jeda balapan'}
-          title={isExplore ? 'Menu (Esc)' : 'Jeda'}
-        >
-          {isExplore ? (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M15 5L8 12L15 19" stroke="currentColor" strokeWidth="2.4" fill="none" strokeLinecap="square" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="6" y="5" width="4" height="14" fill="currentColor" />
-              <rect x="14" y="5" width="4" height="14" fill="currentColor" />
-            </svg>
-          )}
-        </button>
-        {onToggleFullscreen && (
-          <button
-            className="btn btn-icon fullscreen-button hud-action-btn"
-            type="button"
+      {/* Top-Center: Pause, Camera, Restart */}
+      <div className="hud-px-tc">
+        <div className="hud-px-tc-row">
+          <PixelPanel
+            as="button"
+            variant="dark"
+            className="hud-px-sq-btn"
+            interactive
+            onClick={onPause}
+            ariaLabel={isExplore ? 'Kembali ke menu utama' : 'Jeda balapan'}
+            title={isExplore ? 'Menu (Esc)' : 'Jeda'}
+          >
+            <PixelPauseIcon />
+          </PixelPanel>
+
+          <PixelPanel
+            as="button"
+            variant="dark"
+            className="hud-px-sq-btn"
+            interactive
             onClick={onToggleFullscreen}
-            aria-label="Layar penuh otomatis lanskap"
-            title="Layar penuh"
+            ariaLabel="Kamera dan layar penuh"
+            title="Kamera / Layar penuh"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 9V4H9M20 9V4H15M4 15V20H9M20 15V20H15" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-            </svg>
-          </button>
-        )}
-        {!isExplore && onResetCar && (
-          <button
-            className="btn btn-icon reset-button hud-action-btn"
-            type="button"
-            onClick={onResetCar}
-            aria-label="Kembalikan mobil ke lintasan (R)"
-            title="Reset posisi mobil (R)"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 12A8 8 0 1 1 6.5 17.8" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-              <path d="M4 7V12H9" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-            </svg>
-          </button>
-        )}
+            <PixelCameraIcon />
+          </PixelPanel>
+
+          {!isOnline && !isExplore && onResetCar && (
+            <PixelPanel
+              as="button"
+              variant="dark"
+              className="hud-px-sq-btn"
+              interactive
+              onClick={onResetCar}
+              ariaLabel="Kembalikan mobil ke lintasan (R)"
+              title="Reset posisi mobil (R)"
+            >
+              <PixelReloadIcon />
+            </PixelPanel>
+          )}
+        </div>
+
         {showHint && (
-          <p className="race-hint">
+          <p className="hud-px-hint">
             {isExplore
-               ? 'Jelajah: W/Gas, Space/Rem, Shift/Nitro, Esc Menu'
+              ? 'Jelajah: W/Gas, Space/Rem, Shift/Nitro, Esc Menu'
               : 'W/Gas, Space/Rem, Shift/Nitro, R Reset'}
           </p>
         )}
       </div>
 
+      {/* Top-Right: Timer & Best Lap */}
       {!isExplore && (
-        <div className="hud-right">
-          <div className="hud-plate hud-timer">
-            <span className="hud-label">
-               {isOnline ? `Online${pingMs != null ? ` (${pingMs} ms)` : ''}` : 'Waktu'}
-            </span>
-            <strong>{formatTime(snapshot.time)}</strong>
-            <span className="hud-best">
-               Lap terbaik {snapshot.bestLapMs == null ? '--:--.--' : formatTime(snapshot.bestLapMs)}
-            </span>
+        <div className="hud-px-tr">
+          <PixelPanel variant="dark" className="hud-px-tr-panel" contentClassName="hud-px-tr-content">
+            <div className="hud-px-timer-row">
+              <Image src="/ui/hud/stopwatch.png" width={40} height={40} alt="" className="hud-px-icon-sm" />
+              <div className="hud-px-metric-copy">
+                <span className="hud-px-label">
+                  {isOnline ? `ONLINE${pingMs != null ? ` ${pingMs}MS` : ''}` : 'WAKTU'}
+                </span>
+                <span ref={timerValueRef} className="hud-px-value hud-px-timer-val">
+                  {formatTime(snapshot.time)}
+                </span>
+              </div>
+            </div>
+            <div className="hud-px-best-strip">
+              LAP TERBAIK {snapshot.bestLapMs == null ? '--:--.--' : formatTime(snapshot.bestLapMs)}
+            </div>
+          </PixelPanel>
+        </div>
+      )}
+
+      {/* Bottom-Left: Flat Minimap (no panel) */}
+      <div className="hud-px-bl">
+        <TrackMinimap snapshot={snapshot} track={track} flat />
+      </div>
+
+      {/* Bottom-Center: 3 Power-Up Slots (hidden in Classic mode) */}
+      {!isClassic && !isExplore && (
+        <div className="hud-px-bc" role="group" aria-label="Slot Power-Up">
+          <div className="hud-px-pu-tray">
+            {[0, 1, 2].map((slotIdx) => {
+              const powerId = snapshot.powerUps?.[slotIdx];
+              const def = powerId ? POWERUPS[powerId] : null;
+              const isActive = (snapshot.activeSlot ?? 0) === slotIdx && def != null;
+              return (
+                <div
+                  key={slotIdx}
+                  className="hud-px-pu-slot"
+                  data-active={isActive}
+                  data-empty={!def}
+                  title={def ? `${def.name}: ${def.blurb}` : 'Slot kosong'}
+                >
+                  {def && powerId ? (
+                    <PowerUpPixelIcon id={powerId} />
+                  ) : (
+                    <span className="hud-px-pu-empty">--</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
-      <div className="hud-bottom-left">
-        <div className="hud-map-radar">
-          <TrackMinimap snapshot={snapshot} track={track} />
-        </div>
-        <div className="hud-speed-dial hud-speed-left" aria-hidden="true">
-          <svg className="dial-svg" viewBox="0 0 100 100">
-            <circle
-              className="dial-track"
-              cx="50"
-              cy="50"
-              r="42"
-              strokeDasharray={`${maxArc} ${arcCircumference}`}
-            />
-            <circle
-              className="dial-fill dial-fill-speed"
-              cx="50"
-              cy="50"
-              r="42"
-              strokeDasharray={`${speedArcLen} ${arcCircumference}`}
-            />
-          </svg>
-          <div className="dial-readout">
-            <strong className="dial-number">{speedKmh}</strong>
-            <small className="dial-unit">KM/H</small>
-          </div>
-        </div>
-      </div>
-
-      <div className="hud-bottom-right">
-        <div className="hud-speed-dial hud-speed-right">
-          <svg className="dial-svg" viewBox="0 0 100 100" aria-hidden="true">
-            <circle
-              className="dial-track"
-              cx="50"
-              cy="50"
-              r="42"
-              strokeDasharray={`${maxArc} ${arcCircumference}`}
-            />
-            <circle
-              className="dial-fill dial-fill-rpm"
-              cx="50"
-              cy="50"
-              r="42"
-              strokeDasharray={`${rpmArcLen} ${arcCircumference}`}
-              style={{ stroke: rpmRatio > 0.85 ? '#ff4820' : rpmRatio > 0.65 ? '#ffb338' : '#38bdf8' }}
-            />
-          </svg>
-          <div className="dial-readout">
-            <span className="dial-gear">{gear}</span>
-            <strong className="dial-number">{speedKmh}</strong>
-            <small className="dial-unit">KM/H</small>
-          </div>
-        </div>
-
-        {snapshot.rulesMode !== 'arcade' && (
-          <div className="hud-nitro-compact">
-            <div className="meter-copy">
-              <span className="hud-label">Nitro</span>
-              <span>{nitro}%</span>
-            </div>
-            <div
-              className="nitro-track"
-              role="meter"
-              aria-label="Meter nitro"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={nitro}
-            >
-              <span className="nitro-fill" style={{ width: `${nitro}%` }} />
-            </div>
-          </div>
-        )}
-
-        {snapshot.rulesMode === 'arcade' && (
-          <div className="arcade-hud">
-            <div className="arcade-hp-wrap">
-              <div className="meter-copy">
-                <span className="hud-label">HP</span>
-                <span>
-                  {snapshot.wrecked
-                    ? 'HANCUR!'
-                    : snapshot.shieldActive
-                      ? `${Math.round(snapshot.hp ?? 100)} · SHD`
-                      : `${Math.round(snapshot.hp ?? 100)}%`}
-                </span>
-              </div>
-              <div
-                className="arcade-hp-track"
-                role="meter"
-                aria-label="Ketahanan mobil"
-                aria-valuemin={0}
-                aria-valuemax={snapshot.maxHp ?? 100}
-                aria-valuenow={Math.round(snapshot.hp ?? 100)}
-              >
-                <span
-                  className="arcade-hp-fill"
-                  data-low={(snapshot.hp ?? 100) <= 35}
-                  style={{
-                    width: `${Math.max(0, Math.min(100, Math.round(((snapshot.hp ?? 100) / Math.max(1, snapshot.maxHp ?? 100)) * 100)))}%`,
+      {/* Bottom-Right: Segmented Arc Speedometer + Gear + 10-seg Nitro */}
+      <div className="hud-px-br">
+        <PixelPanel variant="dark" className="hud-px-br-panel" contentClassName="hud-px-br-content">
+          <div className="hud-px-speed-wrap">
+            <svg className="hud-px-arc-svg" viewBox="0 0 120 76" aria-hidden="true">
+              {arcSegments.map((d, i) => (
+                <path
+                  key={i}
+                  ref={(el) => {
+                    speedSegRefs.current[i] = el;
                   }}
+                  d={d}
+                  fill="#3a4b5d"
                 />
-              </div>
+              ))}
+            </svg>
+            <div className="hud-px-speed-center">
+              <span ref={speedValueRef} className="hud-px-speed-num">
+                0
+              </span>
+              <span className="hud-px-speed-unit">KM/H</span>
             </div>
+            <span ref={gearValueRef} className="hud-px-gear-box">
+              N
+            </span>
+          </div>
 
-            <div className="arcade-slots" role="group" aria-label="Slot Power-Up">
-              {[0, 1, 2].map((slotIdx) => {
-                const powerId = snapshot.powerUps?.[slotIdx];
-                const def = powerId ? POWERUPS[powerId] : null;
-                const isActive = (snapshot.activeSlot ?? 0) === slotIdx && def != null;
-                return (
-                  <div
-                    key={slotIdx}
-                    className="arcade-slot"
-                    data-active={isActive}
-                    data-empty={!def}
-                    style={
-                      def
-                        ? {
-                            borderColor: def.color,
-                            color: def.color,
-                            boxShadow: isActive ? `0 0 12px ${def.color}55, inset 0 1px 0 rgba(255,255,255,0.45)` : undefined,
-                          }
-                        : undefined
-                    }
-                    title={def ? `${def.name}: ${def.blurb}` : 'Slot kosong'}
-                  >
-                    {def && powerId ? (
-                      <>
-                        <PowerUpIcon id={powerId} />
-                        <strong>{def.short}</strong>
-                      </>
-                    ) : (
-                      <span>--</span>
-                    )}
-                  </div>
-                );
-              })}
+          <div className="hud-px-nitro-row">
+            <Image src="/ui/hud/flame.png" width={28} height={28} alt="" className="hud-px-flame" />
+            <div className="hud-px-nitro-bars" role="meter" aria-label="Meter nitro">
+              {Array.from({ length: NITRO_SEGMENTS }, (_, i) => (
+                <span
+                  key={i}
+                  ref={(el) => {
+                    nitroSegRefs.current[i] = el;
+                  }}
+                  className="hud-px-nitro-seg"
+                  data-state="empty"
+                />
+              ))}
             </div>
           </div>
-        )}
+        </PixelPanel>
       </div>
 
       {snapshot.wrongWay && (

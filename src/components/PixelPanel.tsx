@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 export default function PixelPanel({
   children,
   as = 'div',
+  variant = 'grey',
   className = '',
   contentClassName = '',
   interactive = false,
@@ -15,6 +16,7 @@ export default function PixelPanel({
 }: {
   children: ReactNode;
   as?: 'div' | 'button';
+  variant?: 'grey' | 'dark';
   className?: string;
   contentClassName?: string;
   interactive?: boolean;
@@ -23,6 +25,7 @@ export default function PixelPanel({
   ariaLabel?: string;
   onClick?: () => void;
 }) {
+  const variantClass = variant === 'dark' ? 'px-panel--dark' : '';
   const inner = (
     <>
       <span className="px-panel-outline" aria-hidden="true" />
@@ -36,7 +39,7 @@ export default function PixelPanel({
     return (
       <button
         type={type}
-        className={`px-panel px-panel--btn ${interactive ? 'px-panel--hover-green' : ''} ${className}`}
+        className={`px-panel px-panel--btn ${variantClass} ${interactive ? 'px-panel--hover-green' : ''} ${className}`}
         title={title}
         aria-label={ariaLabel}
         onClick={onClick}
@@ -47,7 +50,7 @@ export default function PixelPanel({
   }
 
   return (
-    <div className={`px-panel ${className}`} title={title} aria-label={ariaLabel}>
+    <div className={`px-panel ${variantClass} ${className}`} title={title} aria-label={ariaLabel}>
       {inner}
     </div>
   );
