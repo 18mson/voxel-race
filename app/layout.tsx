@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Pixelify_Sans } from 'next/font/google';
+import { Tiny5 } from 'next/font/google';
 import localFont from 'next/font/local';
 import './globals.css';
 
@@ -13,10 +13,10 @@ const pixel = localFont({
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
-const pixelify = Pixelify_Sans({
+const tiny5 = Tiny5({
   subsets: ['latin'],
-  weight: '700',
-  variable: '--font-pixelify',
+  weight: '400',
+  variable: '--font-tiny5',
   display: 'swap',
 });
 
@@ -36,7 +36,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="id" className={`${pixel.variable} ${pixelify.variable}`}>
+    <html lang="id" className={`${pixel.variable} ${tiny5.variable}`}>
       <body>{children}</body>
     </html>
   );

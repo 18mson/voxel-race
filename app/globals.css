@@ -5079,3 +5079,250 @@ kbd {
 .garage-px-track-btn {
   font-size: 3.4cqw;
 }
+
+/* === Tiny5 + PixelPanel HUD Unification === */
+:root {
+  --font-pixel-stack: var(--font-tiny5), 'Tiny5', sans-serif;
+}
+
+.title-px-btn,
+.garage-px-stat-header h3,
+.garage-px-stat-header span,
+.stat-bars.is-segmented .stat-label,
+.garage-px-color-label,
+.garage-px-card-strip {
+  font-family: var(--font-pixel-stack);
+  font-weight: 400;
+  font-synthesis: none;
+  text-shadow: 0 0.12em 0 rgba(0, 0, 0, 0.3);
+}
+
+.title-px-btn {
+  font-size: 3.4cqw;
+}
+
+.title-px-btn--sub {
+  font-size: 2.4cqw;
+}
+
+.title-px-btn--sub .title-px-label {
+  padding: 0 0.9cqw 0 1.4cqw;
+}
+
+.title-progress-corner {
+  position: absolute;
+  right: 2.2cqw;
+  bottom: 4.2cqh;
+  pointer-events: auto;
+}
+
+.px-panel {
+  --px-panel-poly: polygon(
+    6px 0%,
+    calc(100% - 6px) 0%,
+    calc(100% - 6px) 3px,
+    calc(100% - 3px) 3px,
+    calc(100% - 3px) 6px,
+    100% 6px,
+    100% calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px),
+    calc(100% - 6px) 100%,
+    6px 100%,
+    6px calc(100% - 3px),
+    3px calc(100% - 3px),
+    3px calc(100% - 6px),
+    0% calc(100% - 6px),
+    0% 6px,
+    3px 6px,
+    3px 3px,
+    6px 3px
+  );
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--font-pixel-stack);
+  font-weight: 400;
+  font-synthesis: none;
+  color: #ffffff;
+  text-shadow: 0 0.12em 0 rgba(0, 0, 0, 0.3);
+}
+
+.px-panel--btn {
+  cursor: pointer;
+}
+
+.px-panel--btn:focus-visible {
+  outline: 2px solid #faf8e2;
+  outline-offset: 2px;
+}
+
+.px-panel-outline,
+.px-panel-bevel,
+.px-panel-fill {
+  position: absolute;
+  clip-path: var(--px-panel-poly);
+  pointer-events: none;
+}
+
+.px-panel-outline {
+  inset: 0;
+  background: #2b3645;
+}
+
+.px-panel-bevel {
+  inset: 2px;
+  background: linear-gradient(135deg, #9eacb7 0%, #9eacb7 50%, #536272 50%, #536272 100%);
+}
+
+.px-panel-fill {
+  inset: 5px;
+  background: #6c7e8f;
+}
+
+.px-panel--hover-green:hover .px-panel-outline,
+.px-panel--hover-green:focus-visible .px-panel-outline {
+  background: #3a751a;
+}
+
+.px-panel--hover-green:hover .px-panel-bevel,
+.px-panel--hover-green:focus-visible .px-panel-bevel {
+  background: linear-gradient(135deg, #b4e09d 0%, #b4e09d 50%, #479124 50%, #479124 100%);
+}
+
+.px-panel--hover-green:hover .px-panel-fill,
+.px-panel--hover-green:focus-visible .px-panel-fill {
+  background: #56b427;
+}
+
+.px-panel-content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.px-profile-panel {
+  height: 46px;
+}
+
+.px-profile-content {
+  gap: 10px;
+  padding: 0 14px 0 8px;
+}
+
+.px-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: linear-gradient(180deg, #fbe463 0%, #ecb428 100%);
+  border: 2px solid #faf8e2;
+  color: #2b3645;
+  font-family: var(--font-pixel-stack);
+  font-size: 13px;
+  text-shadow: none;
+}
+
+.px-profile-copy {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+  line-height: 1.05;
+}
+
+.px-profile-copy strong {
+  font-size: 13px;
+  font-weight: 400;
+  color: #ffffff;
+  text-transform: uppercase;
+}
+
+.px-profile-copy small {
+  font-size: 10px;
+  color: #fbe463;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.px-auth-btn {
+  height: 46px;
+  padding: 0 16px;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.px-icon-btn {
+  width: 46px;
+  height: 46px;
+}
+
+.px-topbar-icon {
+  width: 23px;
+  height: 23px;
+  color: #ffffff;
+  display: block;
+}
+
+.px-level-panel {
+  min-width: 170px;
+}
+
+.px-level-content {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  width: 100%;
+}
+
+.px-level-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1;
+}
+
+.px-level-label {
+  color: #fbe463;
+  font-size: 15px;
+  text-transform: uppercase;
+}
+
+.px-level-xp {
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.px-level-bars {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.px-level-seg {
+  display: block;
+  height: 9px;
+  border: 1.5px solid #2b3645;
+  background: transparent;
+}
+
+.px-level-seg[data-state='full'] {
+  background: #86df4f;
+  border-color: #86df4f;
+}
+
+.px-level-seg[data-state='tip'] {
+  background: #f6e94f;
+  border-color: #f6e94f;
+}
+
+.app-footer {
+  font-family: var(--font-ui);
+}

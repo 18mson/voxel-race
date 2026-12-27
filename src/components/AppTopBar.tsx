@@ -1,6 +1,48 @@
 'use client';
 
 import { getUserInitials } from './GameAppHelpers';
+import PixelPanel from './PixelPanel';
+
+function PixelVolumeOnIcon() {
+  return (
+    <svg className="px-topbar-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M11 22H9v-2H7v-2h2V6H7V4h2V2h2v20Zm8 0h-6v-2h6v2Zm2-2h-2v-2h2v2ZM7 18H5v-2h2v2Zm10 0h-4v-2h4v2Zm6 0h-2V6h2v12ZM5 10H3v4h2v2H1V8h4v2Zm14 6h-2V8h2v8Zm-4-2h-2v-4h2v4ZM7 8H5V6h2v2Zm10 0h-4V6h4v2Zm4-2h-2V4h2v2Zm-2-2h-6V2h6v2Z" />
+    </svg>
+  );
+}
+
+function PixelVolumeMutedIcon() {
+  return (
+    <svg className="px-topbar-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M13 22h-2v-2H9v-2h2V6H9V4h2V2h2v20Zm-4-4H7v-2h2v2Zm-2-8H5v4h2v2H3V8h4v2Zm10.001 5.224h-2v-2H17v-2h-1.999v-2h2v2H19v2h-1.999v2Zm3.999 0h-2v-2h2v2Zm0-4h-2v-2h2v2ZM9 8H7V6h2v2Z" />
+    </svg>
+  );
+}
+
+function PixelFullscreenIcon() {
+  return (
+    <svg className="px-topbar-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M4 13h16v-2H4zm7-8h2V3h-2zM9 7h4V5H9zm4 0h2V5h-2zm2 2h2V7h-2zM7 9h8V7H7zm4 10h2v2h-2zm-2-2h4v2H9zm4 0h2v2h-2zm2-2h2v2h-2zm-8 0h8v2H7z" />
+    </svg>
+  );
+}
+
+function PixelSettingsIcon() {
+  return (
+    <svg className="px-topbar-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z" />
+    </svg>
+  );
+}
+
+function PixelLogoutIcon() {
+  return (
+    <svg className="px-topbar-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 11h12v2H8zm8-2h2v2h-2z" />
+      <path d="M14 7h2v10h-2zm2 6h2v2h-2zM6 2h12v2H6zm0 18h12v2H6zM4 4h2v16H4zm14 0h2v3h-2zm0 13h2v3h-2z" />
+    </svg>
+  );
+}
 
 export default function AppTopBar({
   hidden,
@@ -30,100 +72,78 @@ export default function AppTopBar({
   return (
     <header className="topbar" hidden={hidden}>
       <div className="topbar-left">
-        <div
-          className="brand-lockup"
-          aria-label={authUsername ? `Masuk sebagai @${authUsername}` : `Bermain sebagai ${playerName}`}
+        <PixelPanel
+          className="px-profile-panel"
+          contentClassName="px-profile-content"
+          ariaLabel={authUsername ? `Masuk sebagai @${authUsername}` : `Bermain sebagai ${playerName}`}
         >
-          <span className="brand-mark" aria-hidden="true">
+          <span className="px-avatar" aria-hidden="true">
             {getUserInitials(authUsername ?? playerName)}
           </span>
-          <span className="brand-copy">
+          <span className="px-profile-copy">
             <strong>{authUsername ? `@${authUsername}` : playerName}</strong>
             <small>{trackName}</small>
           </span>
-        </div>
+        </PixelPanel>
+
         {authUsername ? (
-          <button
-            className="btn btn-quiet btn-small btn-icon-only"
-            type="button"
+          <PixelPanel
+            as="button"
+            className="px-icon-btn"
+            interactive
             onClick={onLogout}
-            aria-label="Keluar"
+            ariaLabel="Keluar"
             title="Keluar"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 17l5-5-5-5M21 12H9"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                fill="none"
-                strokeLinecap="square"
-                strokeLinejoin="miter"
-              />
-            </svg>
-          </button>
+            <PixelLogoutIcon />
+          </PixelPanel>
         ) : (
-          <button
-            className="btn btn-small topbar-auth-btn"
-            type="button"
+          <PixelPanel
+            as="button"
+            className="px-auth-btn"
+            interactive
             onClick={onOpenAuth}
+            ariaLabel="Masuk atau daftar akun"
             title="Progres tersimpan di browser ini. Ketuk untuk Masuk atau Daftar."
           >
-            Masuk
-          </button>
+            MASUK
+          </PixelPanel>
         )}
       </div>
+
       <div className="topbar-actions">
-        <button
-          className="btn btn-quiet btn-small btn-icon-only"
-          type="button"
+        <PixelPanel
+          as="button"
+          className="px-icon-btn"
+          interactive
           onClick={onToggleMute}
-          aria-label={audioMuted ? 'Nyalakan suara' : 'Matikan suara'}
+          ariaLabel={audioMuted ? 'Nyalakan suara' : 'Matikan suara'}
           title={audioMuted ? 'Suara mati' : 'Suara nyala'}
         >
-          {audioMuted ? (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor" />
-              <path d="M22 9L16 15M16 9L22 15" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor" />
-              <path d="M15.5 8.5C16.8 9.8 16.8 14.2 15.5 15.5M18.5 6C21 8.5 21 15.5 18.5 18" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-            </svg>
-          )}
-        </button>
-        <button
-          className="btn btn-quiet btn-small btn-icon-only"
-          type="button"
+          {audioMuted ? <PixelVolumeMutedIcon /> : <PixelVolumeOnIcon />}
+        </PixelPanel>
+
+        <PixelPanel
+          as="button"
+          className="px-icon-btn"
+          interactive
           onClick={onToggleFullscreen}
-          aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+          ariaLabel={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
           title={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            {isFullscreen ? (
-              <path d="M9 4V9H4M15 4V9H20M9 20V15H4M15 20V15H20" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-            ) : (
-              <path d="M4 9V4H9M20 9V4H15M4 15V20H9M20 15V20H15" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="square" />
-            )}
-          </svg>
-        </button>
-        <button
-          className="btn btn-quiet btn-small btn-icon-only"
-          type="button"
+          <PixelFullscreenIcon />
+        </PixelPanel>
+
+        <PixelPanel
+          as="button"
+          className="px-icon-btn"
+          interactive
           onClick={onOpenControls}
-          aria-label="Pengaturan dan kontrol"
+          ariaLabel="Pengaturan dan kontrol"
           title="Pengaturan & Kontrol"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="2" fill="none" />
-            <path
-              d="M12 2.5v2.3M12 19.2v2.3M4.93 4.93l1.63 1.63M17.44 17.44l1.63 1.63M2.5 12h2.3M19.2 12h2.3M4.93 19.07l1.63-1.63M17.44 6.56l1.63-1.63"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="square"
-            />
-          </svg>
-        </button>
+          <PixelSettingsIcon />
+        </PixelPanel>
       </div>
     </header>
   );

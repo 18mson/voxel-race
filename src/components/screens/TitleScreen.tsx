@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
 import PixelButton from '../PixelButton';
+import ProgressBadge from '../ProgressBadge';
 
 type MenuView = 'main' | 'play';
 
@@ -11,11 +12,13 @@ export default function TitleScreen({
   onMultiplayer,
   onGarage,
   onOptions,
+  xp = 0,
 }: {
   onSinglePlayer: () => void;
   onMultiplayer: () => void;
   onGarage: () => void;
   onOptions: () => void;
+  xp?: number;
 }) {
   const [view, setView] = useState<MenuView>('main');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -104,6 +107,10 @@ export default function TitleScreen({
             {item.label}
           </PixelButton>
         ))}
+
+        <div className="title-progress-corner">
+          <ProgressBadge xp={xp} />
+        </div>
       </div>
     </section>
   );

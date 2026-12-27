@@ -229,6 +229,7 @@ export default function GameScreenLayer({
           onMultiplayer={onOpenMultiplayer}
           onGarage={() => onEnterGarageScreen('garage')}
           onOptions={onOpenControls}
+          xp={save.xp ?? 0}
         />
       )}
       {screen === 'circuit' && (
