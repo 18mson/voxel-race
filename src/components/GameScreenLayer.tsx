@@ -455,6 +455,7 @@ export default function GameScreenLayer({
           trackName={isOnlineResult ? getTrack(onlineTrackId).name : selectedTrack.name}
           onRestart={onRestart}
           onGarage={onGoToGarage}
+          onNext={onOpenMountain}
           onMenu={onGoToTitle}
           onReturnToLobby={isOnlineResult ? onReturnToLobby : undefined}
           xpReport={xpReport}
