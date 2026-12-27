@@ -235,9 +235,15 @@ export default function GameScreenLayer({
       {screen === 'circuit' && (
         <CircuitBriefingScreen
           selectedLaps={save.selectedLaps ?? 3}
+          selectedRulesMode={save.selectedRulesMode ?? 'arcade'}
           onSelectLaps={onSelectLaps}
+          onSelectRulesMode={onSelectRulesMode}
           onStartCircuit={onStartCircuit}
-          onBack={() => onSetScreen('title')}
+          onBack={() => {
+            engineRef.current?.setAttractViewMode('corner');
+            onSetScreen('title');
+          }}
+          captureTrackThumb={() => engineRef.current?.captureTrackOverviewDataUrl() ?? null}
           customTracks={customTracks}
           onOpenEditor={onOpenEditor}
           onPlayCustomTrack={onPlayCustomTrack}

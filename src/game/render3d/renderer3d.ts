@@ -97,6 +97,7 @@ export class Renderer3D {
   private attractCamPos = new THREE.Vector3();
   private attractCamLook = new THREE.Vector3();
   private attractInitialized = false;
+  private attractViewMode: 'corner' | 'track-overview' = 'corner';
   private readonly editorRaycaster = new THREE.Raycaster();
   private readonly editorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ROAD_Y);
   private readonly editorHit = new THREE.Vector3();
@@ -1378,12 +1379,52 @@ export class Renderer3D {
     this.renderer.render(this.scene, this.cameraRig.camera);
   }
 
+  setAttractViewMode(mode: 'corner' | 'track-overview'): void {
+    this.attractViewMode = mode;
+  }
+
+  captureTrackOverviewDataUrl(): string {
+    const prevMode = this.attractViewMode;
+    this.attractViewMode = 'track-overview';
+    this.renderAttract(0, 0);
+    const url = this.canvas.toDataURL('image/jpeg', 0.88);
+    this.attractViewMode = prevMode;
+    return url;
+  }
+
   renderAttract(time: number, dt: number): void {
     this.syncRenderSize();
     if (this.garageRoom.root.visible) this.exitGarage();
     this.carRoot.visible = false;
     this.attractRoot.visible = true;
     this.world.updateRacingLine(0, 0, 0, 0, false);
+
+    if (this.attractViewMode === 'track-overview') {
+      const lookX = toSceneX(1650);
+      const lookZ = toSceneZ(1360);
+      const lookOverview = new THREE.Vector3(lookX, ROAD_Y + 6, lookZ);
+      const pitch = (35 * Math.PI) / 180;
+      const baseYaw = 2.05;
+      const yaw = baseYaw + (this.reducedMotion ? 0 : time * 0.03);
+      const dist = 760;
+      const cosP = Math.cos(pitch);
+      const ovPos = new THREE.Vector3(
+        lookX + Math.cos(yaw) * cosP * dist,
+        ROAD_Y + 6 + Math.sin(pitch) * dist,
+        lookZ + Math.sin(yaw) * cosP * dist,
+      );
+      this.world.update(time, dt, lookOverview, this.reducedMotion, this.cameraRig.camera);
+      this.weatherFx.update(dt, lookOverview, this.reducedMotion ? 0 : this.rainLevel);
+      this.cameraRig.camera.position.copy(ovPos);
+      this.cameraRig.camera.lookAt(lookOverview);
+      const narrowBoost = this.cameraRig.camera.aspect < 1.35 ? Math.min(12, (1.35 - this.cameraRig.camera.aspect) * 18) : 0;
+      this.cameraRig.camera.fov = 35 + narrowBoost;
+      this.cameraRig.camera.updateProjectionMatrix();
+      const sunInfo = this.world.getSunLight();
+      setGlassSunLight(sunInfo.dir, sunInfo.strength, true);
+      this.renderer.render(this.scene, this.cameraRig.camera);
+      return;
+    }
 
     const clock = this.reducedMotion ? 0 : time;
     const baseDistance = this.track.length * this.track.attract.fraction + clock * 36;

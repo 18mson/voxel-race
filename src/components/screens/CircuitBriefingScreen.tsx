@@ -1,156 +1,356 @@
 'use client';
 
-import type { LapCount } from '../../game/types';
+import Image from 'next/image';
+import { useEffect, useMemo, useState } from 'react';
+import { getTrack } from '../../game/track/tracks';
+import type { LapCount, RaceRulesMode } from '../../game/types';
 import type { CustomTrackEntry } from '../../game/voxel/customTrack';
+import PixelButton from '../PixelButton';
+import TrackPreview from '../TrackPreview';
 
-const CIRCUIT_SEGMENTS = [
-  { id: 'start', name: '1. Start Lurus', note: 'Lurusan grid 8 mobil · aspal · elevasi 4m' },
-  { id: 'riverside', name: '2. Tepi Sungai', note: 'Jalan tanah berkelok di tepi sungai · 4–10m' },
-  { id: 'underpass', name: '3. Lembah & Kolong Angka-8', note: 'Melintas di bawah jembatan · elevasi 6m' },
-  { id: 'terraces', name: '4. Tanjakan Teras', note: '3 switchback menanjak · 14–48m' },
-  { id: 'ridge', name: '5. Punggung Bukit', note: 'Tikungan cepat puncak bukit · 54m' },
-  { id: 'bridge', name: '6. Jembatan Angka-8', note: 'Overpass beton · ruang bebas +24m · 30m' },
-  { id: 'jump', name: '7. Turunan + 1 Lompatan', note: 'Tabletop jump menuju garis finis · 25m → 4m' },
-] as const;
+const CARD_LEFT_CQW = ['7cqw', '20.6cqw', '34cqw', '47.5cqw', '61cqw'] as const;
+
+interface TrackSlotItem {
+  id: string;
+  name: string;
+  image?: string;
+  unlocked: boolean;
+  comingSoon?: boolean;
+  customEntry?: CustomTrackEntry;
+}
+
+const BASE_TRACK_SLOTS: TrackSlotItem[] = [
+  { id: 'crownline-circuit', name: 'CROWNLINE CIRCUIT', unlocked: true },
+  { id: 'canyon-rush', name: 'CANYON RUSH', image: '/ui/track-canyon-rush.png', unlocked: false, comingSoon: true },
+  { id: 'frost-peak', name: 'FROST PEAK', image: '/ui/track-frost-peak.png', unlocked: false, comingSoon: true },
+  { id: 'harbor-bay', name: 'HARBOR BAY', image: '/ui/track-harbor-bay.png', unlocked: false, comingSoon: true },
+  { id: 'locked-slot', name: 'LOCKED', unlocked: false },
+];
+
+function PixelLeftArrowIcon() {
+  return (
+    <svg className="garage-px-back-icon" viewBox="0 0 12 10" fill="none" aria-hidden="true">
+      <path
+        d="M5 0H6V2H4V4H12V6H4V8H6V10H5V9H4V8H3V7H2V6H1V5H0V4H1V3H2V2H3V1H4V0H5Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function PixelLockIcon() {
+  return (
+    <svg className="garage-px-lock-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M7 11V8a5 5 0 0 1 10 0v3h1.5a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 18.5 21h-13A1.5 1.5 0 0 1 4 19.5v-7A1.5 1.5 0 0 1 5.5 11H7Zm2 0h6V8a3 3 0 0 0-6 0v3Zm3 3.5a1.5 1.5 0 0 0-.75 2.8V19h1.5v-1.7a1.5 1.5 0 0 0-.75-2.8Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function PixelBoltBadgeIcon() {
+  return (
+    <svg className="track-px-mode-corner" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+      <path d="M5 0H8V2H7V4H9V6H7V8H5V10H3V12H2V8H4V6H1V4H3V2H5V0Z" />
+    </svg>
+  );
+}
+
+function PixelCrossBadgeIcon() {
+  return (
+    <svg className="track-px-mode-corner" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+      <path d="M0 0H2V2H4V4H6V2H8V0H10V2H8V4H6V6H8V8H10V10H8V8H6V6H4V8H2V10H0V8H2V6H4V4H2V2H0V0Z" />
+    </svg>
+  );
+}
 
 export default function CircuitBriefingScreen({
   selectedLaps = 3,
+  selectedRulesMode = 'arcade',
   onSelectLaps,
+  onSelectRulesMode,
   onStartCircuit,
   onBack,
+  captureTrackThumb,
   customTracks = [],
   onOpenEditor,
   onPlayCustomTrack,
-  onEditCustomTrack,
-  onDeleteCustomTrack,
 }: {
   selectedLaps?: LapCount;
+  selectedRulesMode?: RaceRulesMode;
   onSelectLaps?: (laps: LapCount) => void;
+  onSelectRulesMode?: (mode: RaceRulesMode) => void;
   onStartCircuit: () => void;
   onBack: () => void;
+  captureTrackThumb?: () => string | null;
   customTracks?: CustomTrackEntry[];
   onOpenEditor?: () => void;
   onPlayCustomTrack?: (entry: CustomTrackEntry) => void;
   onEditCustomTrack?: (entry: CustomTrackEntry) => void;
   onDeleteCustomTrack?: (entry: CustomTrackEntry) => void;
 }) {
+  const [selectedCustomId, setSelectedCustomId] = useState<string | null>(null);
+  const [pageStart, setPageStart] = useState(0);
+  const [crownlineThumb, setCrownlineThumb] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!captureTrackThumb) return;
+    const raf = window.requestAnimationFrame(() => {
+      const url = captureTrackThumb();
+      if (url) setCrownlineThumb(url);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [captureTrackThumb]);
+
+  const allSlots = useMemo<TrackSlotItem[]>(() => {
+    const customSlots: TrackSlotItem[] = customTracks.map((entry) => ({
+      id: `custom-${entry.id}`,
+      name: entry.name.toUpperCase(),
+      unlocked: true,
+      customEntry: entry,
+    }));
+    return [...BASE_TRACK_SLOTS, ...customSlots];
+  }, [customTracks]);
+
+  const maxStart = Math.max(0, allSlots.length - 5);
+  const clampedStart = Math.min(pageStart, maxStart);
+  const visibleSlots = allSlots.slice(clampedStart, clampedStart + 5);
+
+  const activeCustom = useMemo(
+    () => customTracks.find((t) => t.id === selectedCustomId) ?? null,
+    [customTracks, selectedCustomId],
+  );
+  const previewTrack = useMemo(
+    () => getTrack(activeCustom ? activeCustom.baseTrackId : 'crownline-circuit'),
+    [activeCustom],
+  );
+
+  const handleRace = () => {
+    if (activeCustom && onPlayCustomTrack) {
+      onPlayCustomTrack(activeCustom);
+      return;
+    }
+    onStartCircuit();
+  };
+
   return (
-    <section className="screen circuit-briefing" data-menu-scope="active" aria-labelledby="circuit-heading">
-      <div className="circuit-briefing__header">
-        <button className="btn btn-cyan" type="button" onClick={onBack} aria-label="Kembali ke menu utama">
-          Kembali
-        </button>
-        <div>
-          <p className="circuit-briefing__eyebrow">Sirkuit Angka-8 · {selectedLaps} Lap</p>
-          <h1 id="circuit-heading">Crownline Circuit</h1>
-          <p>
-            Sirkuit angka-8 (~60 dtk/lap) melintasi tepi sungai, teras bukit, jembatan layang, dan satu lompatan.
-          </p>
-        </div>
-      </div>
+    <section
+      className="screen garage-px-screen"
+      data-menu-scope="active"
+      aria-labelledby="circuit-heading"
+    >
+      <h2 id="circuit-heading" className="sr-only">
+        Pilih lintasan
+      </h2>
 
-      <div className="circuit-briefing__layout">
-        <div
-          className="circuit-briefing__route-map"
-          aria-label="Urutan segmen Crownline Circuit"
+      <div className="garage-px-stage">
+        <PixelButton
+          wrapClassName="garage-px-back-wrap"
+          btnClassName="garage-px-back-btn"
+          ariaLabel="Kembali ke menu utama"
+          onClick={onBack}
+          gamepadBack
         >
-          <div className="circuit-briefing__badge" aria-hidden="true">
-            CIRCUIT · 8
-          </div>
-          <ol className="circuit-briefing__segment-list">
-            {CIRCUIT_SEGMENTS.map((seg) => (
-              <li key={seg.id}>
-                <span className="circuit-briefing__segment-node" aria-hidden="true" />
-                <div>
-                  <strong>{seg.name}</strong>
-                  <span>{seg.note}</span>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <p className="circuit-briefing__route-note">
-            Persilangan angka-8 memiliki jembatan layang +24m dan 1 lompatan bersih per lap.
-          </p>
-        </div>
+          <span className="garage-px-back-content">
+            <PixelLeftArrowIcon />
+            <span>BACK</span>
+          </span>
+        </PixelButton>
 
-        <div className="circuit-briefing__choices">
-          <h2>Pilih jumlah lap</h2>
-          <div className="circuit-briefing__lap-row" role="group" aria-label="Jumlah lap sirkuit">
-            {([3, 4, 5] as LapCount[]).map((laps) => {
-              const active = selectedLaps === laps;
-              return (
-                <button
-                  key={laps}
-                  type="button"
-                  className={`circuit-lap-btn ${active ? 'circuit-lap-btn--active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => onSelectLaps?.(laps)}
-                >
-                  <strong>{laps} Lap</strong>
-                  <span>~{laps} mnt</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="circuit-briefing__selected">
-            <span>Sirkuit dipilih</span>
-            <strong>Crownline Circuit · {selectedLaps} Lap</strong>
-            <p>Panjang 11,9 km/lap (~60 dtk/lap). Gabungan aspal cepat, tepi sungai tanah, dan jembatan angka-8.</p>
-          </div>
-          <button
-            className="btn btn-primary circuit-briefing__start"
-            type="button"
-            onClick={() => onStartCircuit()}
+        <Image
+          src="/ui/select-track-title.png"
+          width={952}
+          height={130}
+          priority
+          alt="Select Track"
+          className="track-px-title-img"
+        />
+
+        {onOpenEditor && (
+          <PixelButton
+            wrapClassName="track-px-editor-wrap"
+            btnClassName="garage-px-back-btn"
+            title="Buat atau edit lintasan kustom"
+            onClick={onOpenEditor}
           >
-            Mulai Crownline Circuit
-          </button>
+            + EDITOR
+          </PixelButton>
+        )}
 
-          {(onOpenEditor || customTracks.length > 0) && (
-            <div className="circuit-briefing__custom">
-              <h2>Lintasan kustom</h2>
-              {customTracks.map((entry) => (
-                <div key={entry.id} className="circuit-custom-row">
-                  <span>{entry.name}</span>
-                  {onPlayCustomTrack && (
-                    <button
-                      className="btn btn-small"
-                      type="button"
-                      onClick={() => onPlayCustomTrack(entry)}
-                      aria-label={`Mainkan lintasan kustom ${entry.name}`}
-                    >
-                      Main
-                    </button>
-                  )}
-                  {onEditCustomTrack && (
-                    <button
-                      className="btn btn-small"
-                      type="button"
-                      onClick={() => onEditCustomTrack(entry)}
-                      aria-label={`Edit lintasan kustom ${entry.name}`}
-                    >
-                      Edit
-                    </button>
-                  )}
-                  {onDeleteCustomTrack && (
-                    <button
-                      className="btn btn-small"
-                      type="button"
-                      onClick={() => onDeleteCustomTrack(entry)}
-                      aria-label={`Hapus lintasan kustom ${entry.name}`}
-                    >
-                      Hapus
-                    </button>
-                  )}
+        <aside className="track-px-stat-wrap" aria-label="Detail lintasan dan pengaturan balapan">
+          <div className="garage-px-stat-outline">
+            <div className="garage-px-stat-inner">
+              <div className="garage-px-stat-header">
+                <h3>{activeCustom ? activeCustom.name : 'CROWNLINE CIRCUIT'}</h3>
+                <span>{activeCustom ? 'CUSTOM TRACK' : 'FIGURE-8 · 11.9 KM/LAP'}</span>
+              </div>
+
+              <div className="garage-px-stat-body">
+                <div className="track-px-minimap-box">
+                  <TrackPreview track={previewTrack} glow />
                 </div>
-              ))}
-              {onOpenEditor && (
-                <button className="btn btn-quiet" type="button" onClick={onOpenEditor}>
-                  Buat lintasan kustom baru
-                </button>
-              )}
+
+                <div className="track-px-opt-group">
+                  <span className="track-px-opt-label">LAPS</span>
+                  <div className="track-px-lap-row" role="group" aria-label="Jumlah lap sirkuit">
+                    {([3, 4, 5] as LapCount[]).map((laps) => {
+                      const active = selectedLaps === laps;
+                      return (
+                        <PixelButton
+                          key={laps}
+                          active={active}
+                          variant={active ? 'track' : 'default'}
+                          wrapClassName="track-px-opt-wrap"
+                          btnClassName="track-px-opt-btn"
+                          onClick={() => onSelectLaps?.(laps)}
+                        >
+                          {laps}
+                        </PixelButton>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="track-px-opt-group">
+                  <span className="track-px-opt-label">MODE</span>
+                  <div className="track-px-mode-row" role="group" aria-label="Pilih mode balapan">
+                    <PixelButton
+                      active={selectedRulesMode === 'arcade'}
+                      variant={selectedRulesMode === 'arcade' ? 'track' : 'default'}
+                      wrapClassName="track-px-opt-wrap"
+                      btnClassName="track-px-opt-btn track-px-mode-btn"
+                      onClick={() => onSelectRulesMode?.('arcade')}
+                    >
+                      <PixelBoltBadgeIcon />
+                      <span>ARCADE</span>
+                    </PixelButton>
+                    <PixelButton
+                      active={selectedRulesMode === 'classic'}
+                      variant={selectedRulesMode === 'classic' ? 'track' : 'default'}
+                      wrapClassName="track-px-opt-wrap"
+                      btnClassName="track-px-opt-btn track-px-mode-btn"
+                      onClick={() => onSelectRulesMode?.('classic')}
+                    >
+                      <PixelCrossBadgeIcon />
+                      <span>CLASSIC</span>
+                    </PixelButton>
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
+          </div>
+        </aside>
+
+        <PixelButton
+          wrapClassName="garage-px-arrow-left"
+          btnClassName="garage-px-arrow-btn"
+          ariaLabel="Geser daftar track ke kiri"
+          disabled={clampedStart <= 0}
+          onClick={() => setPageStart((s) => Math.max(0, s - 1))}
+        >
+          &#8249;
+        </PixelButton>
+
+        {visibleSlots.map((slot, slotIdx) => {
+          const isSelected = slot.customEntry
+            ? selectedCustomId === slot.customEntry.id
+            : slot.unlocked && selectedCustomId == null;
+          const isPlainLocked = !slot.unlocked && !slot.image;
+          return (
+            <div
+              key={slot.id}
+              className="garage-px-card-wrap"
+              style={{ left: CARD_LEFT_CQW[slotIdx] }}
+              data-selected={isSelected}
+            >
+              <button
+                type="button"
+                className="garage-px-card"
+                data-selected={isSelected}
+                data-locked={!slot.unlocked}
+                disabled={!slot.unlocked}
+                aria-pressed={isSelected}
+                onClick={() => {
+                  if (!slot.unlocked) return;
+                  if (slot.customEntry) {
+                    setSelectedCustomId(slot.customEntry.id);
+                  } else {
+                    setSelectedCustomId(null);
+                  }
+                }}
+                data-nav
+              >
+                <span className="garage-px-card-outline" aria-hidden="true" />
+                <span className="garage-px-card-fill" aria-hidden="true" />
+
+                <span className="track-px-card-visual">
+                  {slot.id === 'crownline-circuit' ? (
+                    crownlineThumb ? (
+                      <img
+                        src={crownlineThumb}
+                        alt={slot.name}
+                        className="track-px-card-img"
+                      />
+                    ) : (
+                      <TrackPreview track={getTrack('crownline-circuit')} glow />
+                    )
+                  ) : slot.customEntry ? (
+                    <TrackPreview track={getTrack(slot.customEntry.baseTrackId)} glow />
+                  ) : slot.image ? (
+                    <Image
+                      src={slot.image}
+                      width={294}
+                      height={151}
+                      alt={slot.name}
+                      className="track-px-card-img track-px-card-img--dim"
+                    />
+                  ) : null}
+
+                  {!slot.unlocked && (
+                    <span className="track-px-lock-overlay">
+                      <PixelLockIcon />
+                      {slot.comingSoon && (
+                        <span className="track-px-soon-badge">COMING SOON</span>
+                      )}
+                    </span>
+                  )}
+                </span>
+
+                <span
+                  className="garage-px-card-strip"
+                  style={
+                    !isPlainLocked && slot.name.length > 13
+                      ? { fontSize: '0.94cqw', padding: '0.55cqh 0.25cqw' }
+                      : undefined
+                  }
+                >
+                  {isPlainLocked ? 'LOCKED' : slot.name}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+
+        <PixelButton
+          wrapClassName="garage-px-arrow-right"
+          btnClassName="garage-px-arrow-btn"
+          ariaLabel="Geser daftar track ke kanan"
+          disabled={clampedStart >= maxStart}
+          onClick={() => setPageStart((s) => Math.min(maxStart, s + 1))}
+        >
+          &#8250;
+        </PixelButton>
+
+        <PixelButton
+          variant="track"
+          active
+          wrapClassName="garage-px-track-wrap"
+          btnClassName="garage-px-track-btn"
+          onClick={handleRace}
+        >
+          RACE
+        </PixelButton>
       </div>
     </section>
   );

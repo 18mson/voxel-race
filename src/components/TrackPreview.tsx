@@ -3,7 +3,15 @@
 import { useEffect, useRef } from 'react';
 import type { Track } from '../game/types';
 
-export default function TrackPreview({ track, className = '' }: { track: Track; className?: string }) {
+export default function TrackPreview({
+  track,
+  className = '',
+  glow = false,
+}: {
+  track: Track;
+  className?: string;
+  glow?: boolean;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -28,11 +36,49 @@ export default function TrackPreview({ track, className = '' }: { track: Track; 
       minY = Math.min(minY, sample.y);
       maxY = Math.max(maxY, sample.y);
     }
-    const padding = 12;
+    const padding = glow ? 14 : 12;
     const scale = Math.min((width - padding * 2) / (maxX - minX), (height - padding * 2) / (maxY - minY));
     const offsetX = (width - (maxX - minX) * scale) / 2;
     const offsetY = (height - (maxY - minY) * scale) / 2;
-    const project = (x: number, y: number) => [offsetX + (x - minX) * scale, offsetY + (y - minY) * scale] as const;
+    const project = (x: number, y: number) =>
+      [offsetX + (x - minX) * scale, offsetY + (y - minY) * scale] as const;
+
+    if (glow) {
+      const trace = () => {
+        ctx.beginPath();
+        for (let i = 0; i < track.samples.length; i += 4) {
+          const sample = track.samples[i];
+          const [x, y] = project(sample.x, sample.y);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        if (!track.sprint) ctx.closePath();
+      };
+      ctx.save();
+      ctx.lineJoin = 'miter';
+      ctx.lineCap = 'square';
+      ctx.strokeStyle = 'rgba(110, 226, 255, 0.55)';
+      ctx.lineWidth = 7;
+      ctx.shadowColor = '#6ee2ff';
+      ctx.shadowBlur = 10;
+      trace();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f8fcff';
+      ctx.lineWidth = 3.2;
+      ctx.shadowBlur = 3;
+      trace();
+      ctx.stroke();
+      ctx.restore();
+
+      const startPoint = track.sprint ? { x: track.startPoint.x, y: track.startPoint.y } : track.samples[0];
+      const [sx, sy] = project(startPoint.x, startPoint.y);
+      ctx.fillStyle = '#56b427';
+      ctx.fillRect(Math.round(sx) - 3, Math.round(sy) - 3, 6, 6);
+      ctx.fillStyle = '#f5ebd2';
+      ctx.fillRect(Math.round(sx) - 1, Math.round(sy) - 1, 2, 2);
+      return;
+    }
 
     ctx.strokeStyle = '#f5ebd2';
     ctx.lineWidth = 1;
@@ -59,16 +105,7 @@ export default function TrackPreview({ track, className = '' }: { track: Track; 
     ctx.fillRect(Math.round(sx) - 2, Math.round(sy) - 2, 4, 4);
     ctx.fillStyle = '#f5ebd2';
     ctx.fillRect(Math.round(sx), Math.round(sy), 1, 1);
-    if (track.sprint) {
-      // finish marker
-      const finishIndex = Math.min(track.samples.length - 1, Math.round((track.finishS ?? 0) / (track.length / track.samples.length)));
-      const [fx, fy] = project(track.samples[finishIndex].x, track.samples[finishIndex].y);
-      ctx.fillStyle = '#f5ebd2';
-      ctx.fillRect(Math.round(fx) - 2, Math.round(fy) - 2, 4, 4);
-      ctx.fillStyle = '#17222a';
-      ctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 1, 2, 2);
-    }
-  }, [track]);
+  }, [track, glow]);
 
   return <canvas ref={ref} className={`track-preview ${className}`} aria-hidden="true" />;
 }

@@ -527,6 +527,8 @@ export default function GameApp() {
   }, [enterFullscreenLandscape, isTouch, mp, saveRef]);
 
   const openCircuitBriefing = useCallback(() => {
+    engineRef.current?.exitGarage();
+    engineRef.current?.setAttractViewMode('track-overview');
     setScreen('circuit');
   }, []);
 
@@ -883,7 +885,7 @@ export default function GameApp() {
         <DevToolsOverlay flags={devFlags} engineRef={engineRef} engineReady={engineReady} />
       )}
 
-       <footer className="app-footer" hidden={!showChrome}>
+       <footer className="app-footer" hidden={!showChrome || screen === 'circuit'}>
          <span>Voxel Race / {displayTrack.name}</span>
         <span>
           {authUsername

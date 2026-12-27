@@ -539,6 +539,14 @@ export class GameEngine {
     }
   }
 
+  setAttractViewMode(mode: 'corner' | 'track-overview'): void {
+    this.renderer.setAttractViewMode(mode);
+  }
+
+  captureTrackOverviewDataUrl(): string {
+    return this.renderer.captureTrackOverviewDataUrl();
+  }
+
   debugState(): Record<string, number | string> {
     return {
       mode: this.mode,
