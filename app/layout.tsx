@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { Pixelify_Sans } from 'next/font/google';
 import localFont from 'next/font/local';
 import './globals.css';
 
@@ -10,6 +11,13 @@ const pixel = localFont({
   variable: '--font-pixel',
   display: 'swap',
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+});
+
+const pixelify = Pixelify_Sans({
+  subsets: ['latin'],
+  weight: '700',
+  variable: '--font-pixelify',
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
@@ -28,7 +36,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="id" className={pixel.variable}>
+    <html lang="id" className={`${pixel.variable} ${pixelify.variable}`}>
       <body>{children}</body>
     </html>
   );

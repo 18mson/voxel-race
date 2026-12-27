@@ -848,6 +848,7 @@ export default function GameApp() {
           onSelectCosmetic={garage.selectCosmetic}
           onSelectAccessory={garage.selectAccessory}
            onOpenMountain={openCircuitBriefing}
+          onOpenMultiplayer={mp.openMultiplayer}
            onStartCircuit={startCircuitRace}
           onSelectLaps={garage.selectLaps}
           onSelectWeather={garage.selectWeather}

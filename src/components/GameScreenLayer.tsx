@@ -106,6 +106,7 @@ export default function GameScreenLayer({
   onSelectCosmetic,
   onSelectAccessory,
   onOpenMountain,
+  onOpenMultiplayer,
   onStartCircuit,
   onSelectLaps,
   onSelectWeather,
@@ -183,6 +184,7 @@ export default function GameScreenLayer({
   onSelectCosmetic: (carId: CarId, slot: 'rim' | 'glass', id: string | null) => void;
   onSelectAccessory: (carId: CarId, slot: AccessorySlot, id: string | null) => void;
   onOpenMountain: () => void;
+  onOpenMultiplayer: () => void;
   onStartCircuit: () => void;
   onSelectLaps: (laps: LapCount) => void;
   onSelectWeather: (mode: WeatherMode) => void;
@@ -223,12 +225,10 @@ export default function GameScreenLayer({
       )}
       {screen === 'title' && (
         <TitleScreen
-           onStart={onOpenMountain}
-          onMountain={onOpenMountain}
-          onGarage={() => onOpenCustomize('title')}
-          garageUnlocked={garageUnlocked}
-          onControls={onOpenControls}
-          xp={save.xp ?? 0}
+          onSinglePlayer={onOpenMountain}
+          onMultiplayer={onOpenMultiplayer}
+          onGarage={() => onEnterGarageScreen('garage')}
+          onOptions={onOpenControls}
         />
       )}
       {screen === 'circuit' && (

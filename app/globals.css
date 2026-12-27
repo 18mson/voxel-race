@@ -4423,3 +4423,176 @@ kbd {
     gap: 10px;
   }
 }
+
+/* === Home Menu 16:9 Pixel Redesign === */
+.title-px-screen {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: none;
+  pointer-events: auto;
+}
+
+.title-px-stage {
+  container-type: size;
+  position: relative;
+  width: min(100vw, 177.777778vh);
+  height: min(100vh, 56.25vw);
+  aspect-ratio: 16 / 9;
+  overflow: visible;
+}
+
+.title-px-logo {
+  position: absolute;
+  left: 50%;
+  top: 8.4cqh;
+  width: 37.6cqw;
+  height: auto;
+  transform: translateX(-50%);
+  user-select: none;
+  pointer-events: none;
+}
+
+.title-px-wrap {
+  --px-poly: polygon(
+    0.6cqw 0%,
+    calc(100% - 0.6cqw) 0%,
+    calc(100% - 0.6cqw) 0.3cqw,
+    calc(100% - 0.3cqw) 0.3cqw,
+    calc(100% - 0.3cqw) 0.6cqw,
+    100% 0.6cqw,
+    100% calc(100% - 0.6cqw),
+    calc(100% - 0.3cqw) calc(100% - 0.6cqw),
+    calc(100% - 0.3cqw) calc(100% - 0.3cqw),
+    calc(100% - 0.6cqw) calc(100% - 0.3cqw),
+    calc(100% - 0.6cqw) 100%,
+    0.6cqw 100%,
+    0.6cqw calc(100% - 0.3cqw),
+    0.3cqw calc(100% - 0.3cqw),
+    0.3cqw calc(100% - 0.6cqw),
+    0% calc(100% - 0.6cqw),
+    0% 0.6cqw,
+    0.3cqw 0.6cqw,
+    0.3cqw 0.3cqw,
+    0.6cqw 0.3cqw
+  );
+  position: absolute;
+  left: 6.2cqw;
+  width: 20.8cqw;
+}
+
+.title-px-slot--1 {
+  top: 57.4cqh;
+  height: 9.9cqh;
+}
+
+.title-px-slot--2 {
+  top: 70cqh;
+  height: 8.7cqh;
+}
+
+.title-px-slot--3 {
+  top: 82.3cqh;
+  height: 8.7cqh;
+}
+
+.title-px-wrap[data-active='true'] {
+  filter: drop-shadow(0 0 1.2cqw rgba(250, 248, 226, 0.72))
+    drop-shadow(0 0 0.5cqw rgba(251, 228, 99, 0.88));
+}
+
+.title-px-btn {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  outline: none;
+  font-family: var(--font-pixelify), 'Pixelify Sans', sans-serif;
+  font-weight: 700;
+  font-size: 3.4cqw;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 0.18em 0 rgba(0, 0, 0, 0.3);
+}
+
+.title-px-btn--sub {
+  font-size: 2.15cqw;
+}
+
+.title-px-label {
+  position: relative;
+  z-index: 2;
+  padding: 0 1cqw;
+  white-space: nowrap;
+}
+
+.title-px-btn:active {
+  transform: translateY(0.3cqh);
+}
+
+.title-px-frame,
+.title-px-outline,
+.title-px-bevel,
+.title-px-fill {
+  position: absolute;
+  clip-path: var(--px-poly);
+  pointer-events: none;
+}
+
+.title-px-frame {
+  inset: -0.3cqw;
+  background: transparent;
+}
+
+.title-px-btn[data-active='true'] .title-px-frame {
+  background: #faf8e2;
+}
+
+.title-px-outline {
+  inset: 0;
+  background: #2b3645;
+}
+
+.title-px-btn[data-active='true'] .title-px-outline {
+  background: #3a751a;
+}
+
+.title-px-bevel {
+  inset: 0.3cqw;
+  background: linear-gradient(135deg, #9eacb7 0%, #9eacb7 50%, #536272 50%, #536272 100%);
+}
+
+.title-px-btn[data-active='true'] .title-px-bevel {
+  background: linear-gradient(135deg, #b4e09d 0%, #b4e09d 50%, #479124 50%, #479124 100%);
+}
+
+.title-px-fill {
+  inset: 0.75cqw;
+  background: #6c7e8f;
+}
+
+.title-px-btn[data-active='true'] .title-px-fill {
+  background: #56b427;
+}
+
+.title-px-arrow {
+  position: absolute;
+  left: -1.4cqw;
+  top: 50%;
+  width: 2.8cqw;
+  height: auto;
+  transform: translateY(-50%);
+  z-index: 5;
+  pointer-events: none;
+}
