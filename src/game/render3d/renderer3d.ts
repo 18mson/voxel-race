@@ -1,0 +1,1849 @@
+import * as THREE from 'three';
+import type { CarId, CarPalette, RacerState, Track } from '../types';
+import { createVoxelWorld, type VoxelWorld3D, type World3D } from './voxelWorld';
+import { AdaptiveResolutionScaler, detectQualityProfile, type QualityProfile } from './qualityProfile';
+import type { VoxelGrid } from '../voxel/grid';
+import { MAX_CLIMB_STEP_WU, VOXEL_XY_SIZE } from '../voxel/constants';
+import { MAT_DECK, MAT_DIRT, MAT_ROAD_DIRT, MAT_TRACK, getMaterialDef } from '../voxel/materials';
+import type { CheckpointGate } from '../voxel/nav';
+import { CarView } from './cars';
+import { CameraRig } from './cameraRig';
+import { createGarageRoom, GARAGE_CAMERA_PRESETS, type GarageFocus } from './garageRoom';
+import { AI_LIVERIES, getCar } from '../data/cars';
+import { getTire } from '../data/tires';
+import type { DrivingLineMode } from '../racingLine';
+import { curvatureAt, nearestOnTrack, sampleAtDistance } from '../track/geometry';
+import { RENDER_HEIGHT, RENDER_WIDTH, ROAD_Y, WORLD_CENTER_X, WORLD_CENTER_Y, WORLD_SCALE, toSceneX, toSceneZ } from './constants';
+import { ParticleFx } from './particles';
+import { ArcadeWorldVisuals, SpriteSheetFxPool } from './spriteFx';
+import { EffekseerFxManager } from './effekseerFx';
+import { WeatherFx } from './weatherFx';
+import type { ArcadeFxEvent } from '../types';
+import type { ArcadeSimState } from '../arcade';
+import { setGlassSunLight } from './glassMaterial';
+import { PX_TO_WU, REF_H, REF_W } from '../world/worldScale';
+import type { DevCameraSpec } from './devFlags';
+import {
+  TONE_MAPPING_MAP,
+  offsetToSunAngles,
+  sunAnglesToOffset,
+  toneMappingToName,
+  type RenderStatsSnapshot,
+  type VisualTuneState,
+} from './devTune';
+import { VISUAL_CONFIG } from './visualConfig';
+
+interface RenderMode {
+  paused?: boolean;
+}
+
+export class Renderer3D {
+  private canvas: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private cameraRig = new CameraRig(RENDER_WIDTH / RENDER_HEIGHT);
+  private renderWidth = RENDER_WIDTH;
+  private renderHeight = RENDER_HEIGHT;
+  private world: VoxelWorld3D;
+  private qualityProfile: QualityProfile;
+  private resScaler: AdaptiveResolutionScaler;
+  private track: Track;
+  private carRoot = new THREE.Group();
+  private attractRoot = new THREE.Group();
+  private attractCars: CarView[] = [];
+  private cars = new Map<string, CarView>();
+  private playerCar: CarView | null = null;
+  private player: RacerState | null = null;
+  private reducedMotion = false;
+
+  // Skid marks on road surface when drifting or slipping
+  private skidMesh: THREE.InstancedMesh;
+  private skidDummy = new THREE.Object3D();
+  private skidIndex = 0;
+  private maxSkids = 800;
+  private lastSkidPos = new Map<string, { x: number; y: number }>();
+  // Dirt, tyre smoke and collision sparks
+  private fx = new ParticleFx();
+  private spriteFx = new SpriteSheetFxPool();
+  private effekseerFx = new EffekseerFxManager();
+  private arcadeVisuals = new ArcadeWorldVisuals();
+  // Rain streaks + the current weather levels (0..1)
+  private weatherFx = new WeatherFx();
+  private rainLevel = 0;
+  private wetLevel = 0;
+  private readonly clearFogColor = new THREE.Color(VISUAL_CONFIG.fog.clearColor);
+  private readonly stormFogColor = new THREE.Color(VISUAL_CONFIG.fog.stormColor);
+  private readonly clearBackdrop = new THREE.Color(VISUAL_CONFIG.fog.clearBackdrop);
+  private readonly stormBackdrop = new THREE.Color(VISUAL_CONFIG.fog.stormBackdrop);
+  private readonly weatherColor = new THREE.Color();
+
+  // Dirt tire tracks left when cars drive offroad on soil/grass or dirt road sections (kept for the match)
+  private dirtMesh: THREE.InstancedMesh;
+  private dirtDummy = new THREE.Object3D();
+  private dirtIndex = 0;
+  private maxDirts = 4000;
+  private lastDirtPos = new Map<string, { x: number; y: number }>();
+
+  // Expanding water ripple rings when cars splash through puddles
+  private wakeMesh: THREE.InstancedMesh;
+  private wakeDummy = new THREE.Object3D();
+  private wakes: { x: number; z: number; life: number; maxLife: number }[] = [];
+  private wakeIndex = 0;
+  private maxWakes = 96;
+  private lastWakePos = new Map<string, { x: number; y: number }>();
+  private lastCarBurstAt = new Map<string, number>();
+
+  // Attract camera smoothing
+  private attractCamPos = new THREE.Vector3();
+  private attractCamLook = new THREE.Vector3();
+  private attractInitialized = false;
+  private readonly editorRaycaster = new THREE.Raycaster();
+  private readonly editorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ROAD_Y);
+  private readonly editorHit = new THREE.Vector3();
+  private readonly editorNdc = new THREE.Vector2();
+
+  // 3D Garage Room state
+  private garageRoom = createGarageRoom();
+  private garageCarView: CarView | null = null;
+  private garageCarKey = '';
+  private garageYaw = GARAGE_CAMERA_PRESETS.overview.yaw;
+  private garagePitch = GARAGE_CAMERA_PRESETS.overview.pitch;
+  private garageDist = GARAGE_CAMERA_PRESETS.overview.distance;
+  private garageLook = new THREE.Vector3(0, GARAGE_CAMERA_PRESETS.overview.lookY, 0);
+  private garageFocus: GarageFocus = 'overview';
+  private garageTargetYaw = GARAGE_CAMERA_PRESETS.overview.yaw;
+  private garageTargetPitch = GARAGE_CAMERA_PRESETS.overview.pitch;
+  private garageTargetDist = GARAGE_CAMERA_PRESETS.overview.distance;
+  private garageTargetLook = new THREE.Vector3(0, GARAGE_CAMERA_PRESETS.overview.lookY, 0);
+  private garageUserOrbited = false;
+  private garageIdleTimer = 0;
+  private readonly garageBgColor = new THREE.Color('#091119');
+  private readonly garageFogColor = new THREE.Color('#091119');
+  private debugReferenceMesh: THREE.Mesh | null = null;
+  private debugReferenceTexture: THREE.Texture | null = null;
+  private debugReferenceOpacity = 0.45;
+  private debugReferenceLoadId = 0;
+  private debugSlopeMesh: THREE.Mesh | null = null;
+  private debugSlopeOpacity = 0.62;
+  private debugFreeFly = false;
+  private debugFreeFlyPos = new THREE.Vector3();
+  private debugFreeFlyYaw = 0;
+  private debugFreeFlyPitch = 0;
+  private debugFreeFlyKeys = new Set<string>();
+  private debugFreeFlyDragging = false;
+  private debugFreeFlyLastPointer = { x: 0, y: 0 };
+  private debugFreeFlyLastTime = 0;
+  private debugContactProbe = false;
+  private debugContactProbeGroup: THREE.Group | null = null;
+  private debugContactHitbox: THREE.LineSegments | null = null;
+  private debugContactLines: THREE.LineSegments | null = null;
+  private debugContactMarkers: THREE.Mesh[] = [];
+  private debugRouteOverlayGroup: THREE.Group | null = null;
+  private debugRouteTargetLine: THREE.Line | null = null;
+  private ambientLight: THREE.AmbientLight;
+  private photoFrozen = false;
+  private pinnedCam: DevCameraSpec | null = null;
+  private initialTuneState: VisualTuneState | null = null;
+  private readonly defaultSunRadius = Math.hypot(...VISUAL_CONFIG.sun.followOffset);
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    track: Track,
+    voxelGrid?: VoxelGrid,
+    gates?: CheckpointGate[],
+  ) {
+    this.canvas = canvas;
+    this.track = track;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    this.qualityProfile = detectQualityProfile(this.renderer.getContext());
+    this.resScaler = new AdaptiveResolutionScaler(this.qualityProfile);
+    this.renderWidth = this.resScaler.currentWidth;
+    this.renderHeight = this.resScaler.currentHeight;
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(this.renderWidth, this.renderHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = VISUAL_CONFIG.toneMapping.exposure;
+    const debugParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const noShadow = debugParams?.has('noshadow') ?? false;
+    this.renderer.shadowMap.enabled = this.qualityProfile.shadowMapEnabled && !noShadow;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setClearColor(VISUAL_CONFIG.fog.clearBackdrop, 1);
+    canvas.width = this.renderWidth;
+    canvas.height = this.renderHeight;
+    canvas.dataset.cameraMode = 'top';
+    canvas.dataset.qualityTier = this.qualityProfile.tier;
+    canvas.dataset.noShadow = String(noShadow);
+
+    this.scene.fog = new THREE.Fog(
+      VISUAL_CONFIG.fog.clearColor,
+      VISUAL_CONFIG.fog.near,
+      VISUAL_CONFIG.fog.far,
+    );
+    this.world = createVoxelWorld(track, this.qualityProfile, voxelGrid, gates);
+    // V3 camera terrain clamp: deck-aware ground height at a scene point.
+    const grid = this.world.grid;
+    this.cameraRig.setGroundSampler((sceneX, sceneZ, hintWu) => {
+      const wx = sceneX / WORLD_SCALE + WORLD_CENTER_X;
+      const wy = sceneZ / WORLD_SCALE + WORLD_CENTER_Y;
+      return ROAD_Y + grid.groundHeightForWorld(wx, wy, hintWu) * WORLD_SCALE;
+    });
+    const worldDiagonalScene = Math.hypot(this.world.grid.worldWidth, this.world.grid.worldHeight) * WORLD_SCALE;
+    // V3: mountain silhouettes must read from the valley floor, so the
+    // fog far plane scales with the world diagonal instead of the
+    // legacy 720-unit cap (which fogged out every peak beyond 2,880 wu).
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.far = THREE.MathUtils.clamp(worldDiagonalScene * 0.8, 720, 4500);
+      this.scene.fog.near = Math.min(210, this.scene.fog.far * 0.3);
+    }
+    this.cameraRig.camera.far = THREE.MathUtils.clamp(worldDiagonalScene + 400, 1600, 9000);
+    this.cameraRig.camera.updateProjectionMatrix();
+    this.scene.add(this.world.root);
+    this.scene.add(this.garageRoom.root);
+    this.scene.add(this.carRoot);
+    this.scene.add(this.attractRoot);
+    this.scene.add(this.cameraRig.camera);
+
+    for (let i = 0; i < 3; i += 1) {
+      const livery = AI_LIVERIES[i];
+      const view = new CarView(livery.carId, livery.palette, livery.number, false);
+      this.attractCars.push(view);
+      this.attractRoot.add(view.group);
+    }
+
+    this.ambientLight = new THREE.AmbientLight(
+      VISUAL_CONFIG.lighting.ambientColor,
+      VISUAL_CONFIG.lighting.ambientIntensity,
+    );
+    this.scene.add(this.ambientLight);
+
+    // Tire skid marks on road surface
+    const skidGeo = new THREE.PlaneGeometry(0.36, 0.85);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x14161a,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, this.maxSkids);
+    this.skidMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxSkids; i += 1) {
+      this.skidDummy.position.set(0, -999, 0);
+      this.skidDummy.scale.set(0, 0, 0);
+      this.skidDummy.updateMatrix();
+      this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.skidMesh);
+
+    // Dirt tire tracks on offroad ground & dirt road sections
+    const dirtGeo = new THREE.PlaneGeometry(0.44, 0.92);
+    dirtGeo.rotateX(-Math.PI / 2);
+    const dirtMat = new THREE.MeshBasicMaterial({
+      color: 0x4b331e,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    this.dirtMesh = new THREE.InstancedMesh(dirtGeo, dirtMat, this.maxDirts);
+    this.dirtMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxDirts; i += 1) {
+      this.dirtDummy.position.set(0, -999, 0);
+      this.dirtDummy.scale.set(0, 0, 0);
+      this.dirtDummy.updateMatrix();
+      this.dirtMesh.setMatrixAt(i, this.dirtDummy.matrix);
+    }
+    this.dirtMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.dirtMesh);
+
+    // Expanding water ripples when cars drive through puddles
+    const wakeGeo = new THREE.RingGeometry(0.45, 0.72, 14);
+    wakeGeo.rotateX(-Math.PI / 2);
+    const wakeMat = new THREE.MeshBasicMaterial({
+      color: 0xdcf6fc,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
+    });
+    this.wakeMesh = new THREE.InstancedMesh(wakeGeo, wakeMat, this.maxWakes);
+    this.wakeMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxWakes; i += 1) {
+      this.wakeDummy.position.set(0, -999, 0);
+      this.wakeDummy.scale.set(0, 0, 0);
+      this.wakeDummy.updateMatrix();
+      this.wakeMesh.setMatrixAt(i, this.wakeDummy.matrix);
+      this.wakes.push({ x: 0, z: -999, life: 0, maxLife: 0.48 });
+    }
+    this.wakeMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.wakeMesh);
+    this.scene.add(this.fx.mesh);
+    this.scene.add(this.spriteFx.root);
+    this.scene.add(this.arcadeVisuals.root);
+    this.scene.add(this.weatherFx.mesh);
+    const noEfk = debugParams?.has('noefk') ?? false;
+    void this.effekseerFx.init(this.renderer.getContext(), {
+      enabled: this.qualityProfile.tier !== 'mobile-low' && !noEfk,
+      maxActive: this.qualityProfile.tier === 'desktop-high' ? 24 : 12,
+    });
+  }
+
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+    this.cameraRig.setReducedMotion(reduced);
+  }
+
+  setDebugReferenceOverlay(enabled: boolean, opacity = this.debugReferenceOpacity): void {
+    this.debugReferenceOpacity = THREE.MathUtils.clamp(opacity, 0, 1);
+    if (!enabled) {
+      this.debugReferenceLoadId += 1;
+      delete this.canvas.dataset.debugReferenceOverlay;
+      if (this.debugReferenceMesh) {
+        this.scene.remove(this.debugReferenceMesh);
+        this.debugReferenceMesh.geometry.dispose();
+        (this.debugReferenceMesh.material as THREE.Material).dispose();
+        this.debugReferenceMesh = null;
+      }
+      this.debugReferenceTexture?.dispose();
+      this.debugReferenceTexture = null;
+      return;
+    }
+    if (this.debugReferenceMesh) {
+      (this.debugReferenceMesh.material as THREE.MeshBasicMaterial).opacity = this.debugReferenceOpacity;
+      return;
+    }
+
+    const loadId = ++this.debugReferenceLoadId;
+    this.canvas.dataset.debugReferenceOverlay = 'loading';
+    new THREE.TextureLoader().load('/world/alpine-reference.jpg', (texture) => {
+      if (loadId !== this.debugReferenceLoadId) {
+        texture.dispose();
+        return;
+      }
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.LinearFilter;
+      texture.generateMipmaps = false;
+      this.debugReferenceTexture = texture;
+
+      const segmentsX = 644;
+      const segmentsY = 363;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const grid = this.world.grid;
+      const widthWu = grid.worldWidth;
+      const heightWu = grid.worldHeight;
+
+      for (let row = 0; row <= segmentsY; row += 1) {
+        const v = row / segmentsY;
+        const worldY = Math.min(grid.worldHeight - 0.01, v * heightWu);
+        for (let col = 0; col <= segmentsX; col += 1) {
+          const u = col / segmentsX;
+          const worldX = Math.min(grid.worldWidth - 0.01, u * widthWu);
+          const topWu = grid.getTopHeightAtWorld(worldX, worldY);
+          positions.push(
+            toSceneX(worldX),
+            ROAD_Y + topWu * WORLD_SCALE + 0.04,
+            toSceneZ(worldY),
+          );
+          uvs.push(u, 1 - v);
+          if (row < segmentsY && col < segmentsX) {
+            const a = row * (segmentsX + 1) + col;
+            const b = a + 1;
+            const c = a + segmentsX + 1;
+            const d = c + 1;
+            indices.push(a, c, b, b, c, d);
+          }
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: this.debugReferenceOpacity,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = 'debug-reference-overlay';
+      mesh.renderOrder = 20;
+      mesh.frustumCulled = false;
+      mesh.userData.debugOnly = true;
+      this.debugReferenceMesh = mesh;
+      this.scene.add(mesh);
+      this.canvas.dataset.debugReferenceOverlay = 'ready';
+    });
+  }
+
+  setDebugSlopeHeatmap(enabled: boolean, opacity = this.debugSlopeOpacity): void {
+    this.debugSlopeOpacity = THREE.MathUtils.clamp(opacity, 0.1, 0.9);
+    if (!enabled) {
+      delete this.canvas.dataset.debugSlopeHeatmap;
+      if (this.debugSlopeMesh) {
+        this.scene.remove(this.debugSlopeMesh);
+        this.debugSlopeMesh.geometry.dispose();
+        const material = this.debugSlopeMesh.material as THREE.MeshBasicMaterial;
+        material.map?.dispose();
+        material.dispose();
+        this.debugSlopeMesh = null;
+      }
+      return;
+    }
+    if (this.debugSlopeMesh) {
+      (this.debugSlopeMesh.material as THREE.MeshBasicMaterial).opacity = this.debugSlopeOpacity;
+      this.canvas.dataset.debugSlopeHeatmap = 'ready';
+      return;
+    }
+
+    this.canvas.dataset.debugSlopeHeatmap = 'loading';
+    const grid = this.world.grid;
+    const image = document.createElement('canvas');
+    image.width = grid.colsX;
+    image.height = grid.colsY;
+    const context = image.getContext('2d');
+    if (!context) {
+      delete this.canvas.dataset.debugSlopeHeatmap;
+      return;
+    }
+    const pixels = context.createImageData(grid.colsX, grid.colsY);
+    for (let y = 0; y < grid.colsY; y += 1) {
+      for (let x = 0; x < grid.colsX; x += 1) {
+        const height = grid.getHeightWu(x, y);
+        const dx = x + 1 < grid.colsX ? grid.getHeightWu(x + 1, y) - height : 0;
+        const dy = y + 1 < grid.colsY ? grid.getHeightWu(x, y + 1) - height : 0;
+        const gradePercent = Math.hypot(dx, dy) / grid.voxelXYSizeWu * 100;
+        const wall = Math.max(Math.abs(dx), Math.abs(dy)) > grid.maxClimbStepWu;
+        const color = wall
+          ? [223, 49, 43]
+          : gradePercent <= 3
+            ? [31, 190, 112]
+            : gradePercent <= 8
+              ? [241, 206, 55]
+              : gradePercent <= 12
+                ? [242, 133, 45]
+                : [223, 49, 43];
+        const offset = (y * grid.colsX + x) * 4;
+        pixels.data[offset] = color[0];
+        pixels.data[offset + 1] = color[1];
+        pixels.data[offset + 2] = color[2];
+        pixels.data[offset + 3] = 142;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    const texture = new THREE.CanvasTexture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+
+    const segmentsX = 644;
+    const segmentsY = 363;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let row = 0; row <= segmentsY; row += 1) {
+      const v = row / segmentsY;
+      const worldY = Math.min(grid.worldHeight - 0.01, v * grid.worldHeight);
+      for (let col = 0; col <= segmentsX; col += 1) {
+        const u = col / segmentsX;
+        const worldX = Math.min(grid.worldWidth - 0.01, u * grid.worldWidth);
+        const topWu = grid.getTopHeightAtWorld(worldX, worldY);
+        positions.push(toSceneX(worldX), ROAD_Y + topWu * WORLD_SCALE + 0.08, toSceneZ(worldY));
+        uvs.push(u, 1 - v);
+        if (row < segmentsY && col < segmentsX) {
+          const a = row * (segmentsX + 1) + col;
+          const b = a + 1;
+          const c = a + segmentsX + 1;
+          const d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity: this.debugSlopeOpacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'debug-slope-heatmap';
+    mesh.renderOrder = 21;
+    mesh.frustumCulled = false;
+    mesh.userData.debugOnly = true;
+    this.debugSlopeMesh = mesh;
+    this.scene.add(mesh);
+    this.canvas.dataset.debugSlopeHeatmap = 'ready';
+  }
+
+  setDebugVoxelOutline(enabled: boolean): void {
+    this.world.chunks.uniforms.uOutline.value = enabled ? 1 : 0;
+  }
+
+  setDebugContactProbe(enabled: boolean): void {
+    this.debugContactProbe = enabled;
+    if (enabled && !this.debugContactProbeGroup) {
+      const group = new THREE.Group();
+      group.name = 'debug-contact-probe';
+      group.renderOrder = 40;
+      const hitboxGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(25.4 * WORLD_SCALE, 7 * WORLD_SCALE, 14 * WORLD_SCALE));
+      const hitbox = new THREE.LineSegments(
+        hitboxGeo,
+        new THREE.LineBasicMaterial({ color: '#00e5ff', transparent: true, opacity: 0.95, depthTest: false }),
+      );
+      hitbox.renderOrder = 41;
+      group.add(hitbox);
+      this.debugContactHitbox = hitbox;
+
+      const linePositions = new Float32Array(4 * 2 * 3);
+      const lineColors = new Float32Array(4 * 2 * 3);
+      const physicsColor = new THREE.Color('#00e5ff');
+      const meshColor = new THREE.Color('#ff4fd8');
+      for (let wheel = 0; wheel < 4; wheel += 1) {
+        physicsColor.toArray(lineColors, wheel * 6);
+        meshColor.toArray(lineColors, wheel * 6 + 3);
+      }
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+      lineGeo.setAttribute('color', new THREE.BufferAttribute(lineColors, 3));
+      const lines = new THREE.LineSegments(
+        lineGeo,
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }),
+      );
+      lines.renderOrder = 42;
+      lines.frustumCulled = false;
+      group.add(lines);
+      this.debugContactLines = lines;
+
+      const markerGeo = new THREE.OctahedronGeometry(0.45);
+      const physicsMat = new THREE.MeshBasicMaterial({ color: '#00e5ff', depthTest: false, transparent: true, opacity: 0.95 });
+      const meshMat = new THREE.MeshBasicMaterial({ color: '#ff4fd8', depthTest: false, transparent: true, opacity: 0.95 });
+      this.debugContactMarkers = [];
+      for (let i = 0; i < 8; i += 1) {
+        const marker = new THREE.Mesh(markerGeo, i % 2 === 0 ? physicsMat : meshMat);
+        marker.renderOrder = 43;
+        group.add(marker);
+        this.debugContactMarkers.push(marker);
+      }
+      this.debugContactProbeGroup = group;
+      this.scene.add(group);
+    }
+    if (this.debugContactProbeGroup) this.debugContactProbeGroup.visible = enabled;
+    this.canvas.dataset.debugContactProbe = enabled ? 'on' : 'off';
+  }
+
+  private debugCorridorHalfWidthWu: number | null = null;
+
+  /** V3.1: corridor half width (wu) drawn inside the route overlay, if any. */
+  setDebugCorridorHalfWidth(halfWidthWu: number | null): void {
+    this.debugCorridorHalfWidthWu = halfWidthWu;
+  }
+
+  setDebugRouteOverlay(enabled: boolean): void {
+    if (this.debugRouteOverlayGroup) {
+      this.scene.remove(this.debugRouteOverlayGroup);
+      this.debugRouteOverlayGroup.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const material = (mesh as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(material)) material.forEach((item) => item.dispose());
+        else if (material) material.dispose();
+      });
+      this.debugRouteOverlayGroup = null;
+      this.debugRouteTargetLine = null;
+    }
+    if (!enabled) return;
+    const group = new THREE.Group();
+    group.name = 'debug-route-overlay';
+    const samples = this.track.samples;
+    const positions = new Float32Array(samples.length * 3);
+    const colors = new Float32Array(samples.length * 3);
+    const green = new THREE.Color('#2ee66b');
+    const yellow = new THREE.Color('#ffd34d');
+    const red = new THREE.Color('#ff4b3e');
+    const color = new THREE.Color();
+    samples.forEach((sample, index) => {
+      const topWu = this.world.grid.getTopHeightAtWorld(sample.x, sample.y);
+      positions[index * 3] = toSceneX(sample.x);
+      positions[index * 3 + 1] = ROAD_Y + (topWu + 1.5) * WORLD_SCALE;
+      positions[index * 3 + 2] = toSceneZ(sample.y);
+      const curvature = Math.abs(curvatureAt(this.track, sample.dist, 96));
+      if (curvature < 0.002) color.copy(green);
+      else if (curvature < 0.006) color.lerpColors(green, yellow, (curvature - 0.002) / 0.004);
+      else color.lerpColors(yellow, red, Math.min(1, (curvature - 0.006) / 0.008));
+      color.toArray(colors, index * 3);
+    });
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    lineGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const line = new THREE.Line(
+      lineGeo,
+      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    line.renderOrder = 44;
+    line.frustumCulled = false;
+    group.add(line);
+
+    const pointPositions: number[] = [];
+    samples.forEach((sample, index) => {
+      if (index % 25 !== 0) return;
+      pointPositions.push(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
+    });
+    const pointGeo = new THREE.BufferGeometry();
+    pointGeo.setAttribute('position', new THREE.Float32BufferAttribute(pointPositions, 3));
+    const points = new THREE.Points(
+      pointGeo,
+      new THREE.PointsMaterial({ color: '#ffffff', size: 5, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.9 }),
+    );
+    points.renderOrder = 45;
+    points.frustumCulled = false;
+    group.add(points);
+    // Corridor edges (V3.1): offset lines at ±half width where the
+    // active event boundary is walled/warned.
+    if (this.debugCorridorHalfWidthWu !== null) {
+      for (const sign of [-1, 1] as const) {
+        const corridorPositions = new Float32Array(samples.length * 3);
+        samples.forEach((sample, index) => {
+          const ox = sample.x + sample.nx * sign * this.debugCorridorHalfWidthWu!;
+          const oy = sample.y + sample.ny * sign * this.debugCorridorHalfWidthWu!;
+          const topWu = this.world.grid.getTopHeightAtWorld(ox, oy);
+          corridorPositions[index * 3] = toSceneX(ox);
+          corridorPositions[index * 3 + 1] = ROAD_Y + (topWu + 1.5) * WORLD_SCALE;
+          corridorPositions[index * 3 + 2] = toSceneZ(oy);
+        });
+        const corridorGeo = new THREE.BufferGeometry();
+        corridorGeo.setAttribute('position', new THREE.BufferAttribute(corridorPositions, 3));
+        const corridorLine = new THREE.Line(
+          corridorGeo,
+          new THREE.LineBasicMaterial({
+            color: sign < 0 ? '#ff8f3d' : '#4dd0e1',
+            transparent: true,
+            opacity: 0.9,
+            depthTest: false,
+          }),
+        );
+        corridorLine.renderOrder = 44;
+        corridorLine.frustumCulled = false;
+        group.add(corridorLine);
+      }
+    }
+    const targetGeo = new THREE.BufferGeometry();
+    targetGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const targetLine = new THREE.Line(
+      targetGeo,
+      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    targetLine.renderOrder = 46;
+    targetLine.frustumCulled = false;
+    group.add(targetLine);
+    this.debugRouteTargetLine = targetLine;
+    this.debugRouteOverlayGroup = group;
+    this.scene.add(group);
+  }
+
+  private updateDebugRouteTarget(player: { x: number; y: number; z: number; s: number; vx: number; vy: number }): void {
+    if (!this.debugRouteTargetLine) return;
+    const speed = Math.hypot(player.vx, player.vy);
+    const lookAhead = THREE.MathUtils.clamp(42 + speed * 0.55, 54, 142);
+    const target = sampleAtDistance(this.track, player.s + lookAhead);
+    const attribute = this.debugRouteTargetLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attribute.setXYZ(0, toSceneX(player.x), ROAD_Y + (player.z + 1.5) * WORLD_SCALE, toSceneZ(player.y));
+    attribute.setXYZ(
+      1,
+      toSceneX(target.x),
+      ROAD_Y + (this.world.grid.getTopHeightAtWorld(target.x, target.y) + 1.5) * WORLD_SCALE,
+      toSceneZ(target.y),
+    );
+    attribute.needsUpdate = true;
+  }
+
+  private updateDebugContactProbe(player: { x: number; y: number; z: number; angle: number }): void {
+    if (!this.debugContactProbe || !this.debugContactProbeGroup || !this.debugContactHitbox || !this.debugContactLines) return;
+    const grid = this.world.grid;
+    const hitbox = this.debugContactHitbox;
+    hitbox.position.set(toSceneX(player.x), ROAD_Y + player.z * WORLD_SCALE + 3.5 * WORLD_SCALE, toSceneZ(player.y));
+    hitbox.rotation.set(0, -player.angle, 0);
+
+    const linePositions = this.debugContactLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const forward = { x: Math.cos(player.angle), y: Math.sin(player.angle) };
+    const right = { x: -Math.sin(player.angle), y: Math.cos(player.angle) };
+    const offsets = [
+      { long: 9.5, lat: -6.5 },
+      { long: 9.5, lat: 6.5 },
+      { long: -9.5, lat: -6.5 },
+      { long: -9.5, lat: 6.5 },
+    ];
+    offsets.forEach((offset, wheel) => {
+      const wx = player.x + forward.x * offset.long + right.x * offset.lat;
+      const wy = player.y + forward.y * offset.long + right.y * offset.lat;
+      const zPhys = grid.groundHeightForWorld(wx, wy, player.z);
+      const zMesh = grid.columnTopWu(grid.worldToColX(wx), grid.worldToColY(wy));
+      const physMarker = this.debugContactMarkers[wheel * 2];
+      const meshMarker = this.debugContactMarkers[wheel * 2 + 1];
+      physMarker?.position.set(toSceneX(wx), ROAD_Y + zPhys * WORLD_SCALE, toSceneZ(wy));
+      meshMarker?.position.set(toSceneX(wx), ROAD_Y + zMesh * WORLD_SCALE, toSceneZ(wy));
+      linePositions.setXYZ(wheel * 2, toSceneX(wx), ROAD_Y + zPhys * WORLD_SCALE, toSceneZ(wy));
+      linePositions.setXYZ(wheel * 2 + 1, toSceneX(wx), ROAD_Y + zMesh * WORLD_SCALE, toSceneZ(wy));
+    });
+    linePositions.needsUpdate = true;
+  }
+
+  debugTopdownGridDataUrl(): string {
+    const grid = this.world.grid;
+    const image = document.createElement('canvas');
+    image.width = grid.colsX;
+    image.height = grid.colsY;
+    const context = image.getContext('2d');
+    if (!context) return this.canvas.toDataURL('image/png');
+    const pixels = context.createImageData(grid.colsX, grid.colsY);
+    const colors = new Map<number, readonly [number, number, number]>();
+    for (let i = 0; i < grid.materials.length; i += 1) {
+      const material = grid.deckLevels[i] > grid.heights[i] ? MAT_DECK : grid.materials[i];
+      let color = colors.get(material);
+      if (!color) {
+        const hex = getMaterialDef(material).color;
+        color = [
+          Number.parseInt(hex.slice(1, 3), 16),
+          Number.parseInt(hex.slice(3, 5), 16),
+          Number.parseInt(hex.slice(5, 7), 16),
+        ];
+        colors.set(material, color);
+      }
+      const offset = i * 4;
+      pixels.data[offset] = color[0];
+      pixels.data[offset + 1] = color[1];
+      pixels.data[offset + 2] = color[2];
+      pixels.data[offset + 3] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
+    return image.toDataURL('image/png');
+  }
+
+  private handleDebugFreeFlyKeyDown = (event: KeyboardEvent): void => {
+    if (!this.debugFreeFly) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input,textarea,select,[contenteditable="true"]')) return;
+    if (
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'PageUp', 'PageDown', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(event.code)
+    ) {
+      if (this.pinnedCam && !['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(event.code)) {
+        this.pinnedCam = null;
+      }
+      this.debugFreeFlyKeys.add(event.code);
+      if (event.code !== 'ShiftLeft' && event.code !== 'ShiftRight' && event.code !== 'ControlLeft' && event.code !== 'ControlRight') {
+        event.preventDefault();
+      }
+    }
+  };
+
+  private handleDebugFreeFlyKeyUp = (event: KeyboardEvent): void => {
+    this.debugFreeFlyKeys.delete(event.code);
+  };
+
+  private handleDebugFreeFlyPointerDown = (event: PointerEvent): void => {
+    if (!this.debugFreeFly || event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.world-debug,.lil-gui,.dev-overlay-ctrl,button,a,input,textarea,select,label,[contenteditable="true"]')) return;
+    if (this.pinnedCam) this.pinnedCam = null;
+    this.debugFreeFlyDragging = true;
+    this.debugFreeFlyLastPointer = { x: event.clientX, y: event.clientY };
+    event.preventDefault();
+  };
+
+  private handleDebugFreeFlyPointerMove = (event: PointerEvent): void => {
+    if (!this.debugFreeFly || !this.debugFreeFlyDragging) return;
+    const dx = event.clientX - this.debugFreeFlyLastPointer.x;
+    const dy = event.clientY - this.debugFreeFlyLastPointer.y;
+    this.debugFreeFlyLastPointer = { x: event.clientX, y: event.clientY };
+    this.debugFreeFlyYaw += dx * 0.004;
+    this.debugFreeFlyPitch = THREE.MathUtils.clamp(this.debugFreeFlyPitch - dy * 0.003, -1.45, 1.45);
+  };
+
+  private handleDebugFreeFlyPointerUp = (): void => {
+    this.debugFreeFlyDragging = false;
+  };
+
+  private handleDebugFreeFlyBlur = (): void => {
+    this.debugFreeFlyKeys.clear();
+    this.debugFreeFlyDragging = false;
+  };
+
+  setDebugFreeFly(enabled: boolean): void {
+    if (enabled === this.debugFreeFly) {
+      if (enabled) this.canvas.dataset.debugFreeFly = 'ready';
+      return;
+    }
+    this.debugFreeFly = enabled;
+    this.debugFreeFlyKeys.clear();
+    this.debugFreeFlyDragging = false;
+    this.debugFreeFlyLastTime = 0;
+    if (!enabled) {
+      window.removeEventListener('keydown', this.handleDebugFreeFlyKeyDown);
+      window.removeEventListener('keyup', this.handleDebugFreeFlyKeyUp);
+      window.removeEventListener('pointermove', this.handleDebugFreeFlyPointerMove);
+      window.removeEventListener('pointerup', this.handleDebugFreeFlyPointerUp);
+      window.removeEventListener('pointercancel', this.handleDebugFreeFlyPointerUp);
+      window.removeEventListener('blur', this.handleDebugFreeFlyBlur);
+      window.removeEventListener('pointerdown', this.handleDebugFreeFlyPointerDown);
+      delete this.canvas.dataset.debugFreeFly;
+      this.cameraRig.reset();
+      return;
+    }
+
+    const camera = this.cameraRig.camera;
+    const direction = new THREE.Vector3();
+    camera.getWorldDirection(direction);
+    if (camera.position.lengthSq() > 1 && direction.lengthSq() > 0.001) {
+      this.debugFreeFlyPos.copy(camera.position);
+      this.debugFreeFlyYaw = Math.atan2(direction.z, direction.x);
+      this.debugFreeFlyPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1)), -1.45, 1.45);
+    } else if (this.player) {
+      this.debugFreeFlyPos.set(toSceneX(this.player.x), ROAD_Y + 65, toSceneZ(this.player.y) + 18);
+      this.debugFreeFlyYaw = -Math.PI / 2;
+      this.debugFreeFlyPitch = -1.25;
+    } else {
+      this.debugFreeFlyPos.set(0, ROAD_Y + 65, 18);
+      this.debugFreeFlyYaw = -Math.PI / 2;
+      this.debugFreeFlyPitch = -1.25;
+    }
+    window.addEventListener('keydown', this.handleDebugFreeFlyKeyDown);
+    window.addEventListener('keyup', this.handleDebugFreeFlyKeyUp);
+    window.addEventListener('pointermove', this.handleDebugFreeFlyPointerMove);
+    window.addEventListener('pointerup', this.handleDebugFreeFlyPointerUp);
+    window.addEventListener('pointercancel', this.handleDebugFreeFlyPointerUp);
+    window.addEventListener('blur', this.handleDebugFreeFlyBlur);
+    window.addEventListener('pointerdown', this.handleDebugFreeFlyPointerDown);
+    this.canvas.dataset.debugFreeFly = 'ready';
+  }
+
+  private updateDebugFreeFly(): void {
+    if (this.pinnedCam) {
+      const camera = this.cameraRig.camera;
+      camera.position.set(this.pinnedCam.pos[0], this.pinnedCam.pos[1], this.pinnedCam.pos[2]);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(this.pinnedCam.target[0], this.pinnedCam.target[1], this.pinnedCam.target[2]);
+      if (this.pinnedCam.fov !== null && Math.abs(camera.fov - this.pinnedCam.fov) > 0.01) {
+        camera.fov = this.pinnedCam.fov;
+        camera.updateProjectionMatrix();
+      }
+      return;
+    }
+    if (!this.debugFreeFly) return;
+    const now = performance.now();
+    const dt = this.debugFreeFlyLastTime ? THREE.MathUtils.clamp((now - this.debugFreeFlyLastTime) / 1000, 0, 0.1) : 0;
+    this.debugFreeFlyLastTime = now;
+    const keys = this.debugFreeFlyKeys;
+    const fast = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const slow = keys.has('ControlLeft') || keys.has('ControlRight');
+    const speed = (fast ? 170 : slow ? 10 : 45) * dt;
+    const forwardH = new THREE.Vector3(Math.cos(this.debugFreeFlyYaw), 0, Math.sin(this.debugFreeFlyYaw));
+    const rightH = new THREE.Vector3(-Math.sin(this.debugFreeFlyYaw), 0, Math.cos(this.debugFreeFlyYaw));
+    if (keys.has('KeyW')) this.debugFreeFlyPos.addScaledVector(forwardH, speed);
+    if (keys.has('KeyS')) this.debugFreeFlyPos.addScaledVector(forwardH, -speed);
+    if (keys.has('KeyD')) this.debugFreeFlyPos.addScaledVector(rightH, speed);
+    if (keys.has('KeyA')) this.debugFreeFlyPos.addScaledVector(rightH, -speed);
+    if (keys.has('KeyE') || keys.has('Space') || keys.has('PageUp')) this.debugFreeFlyPos.y += speed;
+    if (keys.has('KeyQ') || keys.has('PageDown')) this.debugFreeFlyPos.y -= speed;
+
+    const grid = this.world.grid;
+    this.debugFreeFlyPos.x = THREE.MathUtils.clamp(this.debugFreeFlyPos.x, toSceneX(0) - 80, toSceneX(grid.worldWidth) + 80);
+    this.debugFreeFlyPos.z = THREE.MathUtils.clamp(this.debugFreeFlyPos.z, toSceneZ(0) - 80, toSceneZ(grid.worldHeight) + 80);
+    // Never sink below the local terrain/deck surface (elevated terrain
+    // makes the old absolute ROAD_Y+1.5 floor useless underground).
+    const hintWu = (this.debugFreeFlyPos.y - ROAD_Y) / WORLD_SCALE;
+    const groundY =
+      ROAD_Y +
+      grid.groundHeightForWorld(
+        this.debugFreeFlyPos.x / WORLD_SCALE + WORLD_CENTER_X,
+        this.debugFreeFlyPos.z / WORLD_SCALE + WORLD_CENTER_Y,
+        hintWu,
+      ) *
+        WORLD_SCALE;
+    this.debugFreeFlyPos.y = THREE.MathUtils.clamp(Math.max(this.debugFreeFlyPos.y, groundY + 1.2), ROAD_Y + 1.5, 900);
+
+    const camera = this.cameraRig.camera;
+    camera.position.copy(this.debugFreeFlyPos);
+    const cosPitch = Math.cos(this.debugFreeFlyPitch);
+    const target = new THREE.Vector3(
+      this.debugFreeFlyPos.x + Math.cos(this.debugFreeFlyYaw) * cosPitch,
+      this.debugFreeFlyPos.y + Math.sin(this.debugFreeFlyPitch),
+      this.debugFreeFlyPos.z + Math.sin(this.debugFreeFlyYaw) * cosPitch,
+    );
+    camera.lookAt(target);
+  }
+
+  getDebugFreeFlyPose(): { x: number; y: number; headingRad: number } | null {
+    const camera = this.cameraRig.camera;
+    if (this.debugFreeFly) {
+      return {
+        x: this.debugFreeFlyPos.x / WORLD_SCALE + WORLD_CENTER_X,
+        y: this.debugFreeFlyPos.z / WORLD_SCALE + WORLD_CENTER_Y,
+        headingRad: this.debugFreeFlyYaw,
+      };
+    }
+    const direction = new THREE.Vector3();
+    camera.getWorldDirection(direction);
+    if (direction.lengthSq() < 0.001) return null;
+    return {
+      x: camera.position.x / WORLD_SCALE + WORLD_CENTER_X,
+      y: camera.position.z / WORLD_SCALE + WORLD_CENTER_Y,
+      headingRad: Math.atan2(direction.z, direction.x),
+    };
+  }
+
+  getRenderStats(): Omit<RenderStatsSnapshot, 'fps'> {
+    return {
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      renderWidth: this.renderWidth,
+      renderHeight: this.renderHeight,
+    };
+  }
+
+  setPhotoMode(enabled: boolean): void {
+    this.photoFrozen = enabled;
+    if (enabled) {
+      this.fx.clear();
+      this.weatherFx.clear();
+      this.spriteFx.clear();
+      this.effekseerFx.clear();
+      this.resetMarks();
+    }
+  }
+
+  setPinnedCamera(spec: DevCameraSpec | null): void {
+    this.pinnedCam = spec
+      ? {
+          pos: [...spec.pos] as [number, number, number],
+          target: [...spec.target] as [number, number, number],
+          fov: spec.fov,
+        }
+      : null;
+    if (!this.pinnedCam) return;
+    const camera = this.cameraRig.camera;
+    camera.position.set(this.pinnedCam.pos[0], this.pinnedCam.pos[1], this.pinnedCam.pos[2]);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(this.pinnedCam.target[0], this.pinnedCam.target[1], this.pinnedCam.target[2]);
+    if (this.pinnedCam.fov !== null) {
+      camera.fov = this.pinnedCam.fov;
+      camera.updateProjectionMatrix();
+    }
+    const dir = new THREE.Vector3(
+      this.pinnedCam.target[0] - this.pinnedCam.pos[0],
+      this.pinnedCam.target[1] - this.pinnedCam.pos[1],
+      this.pinnedCam.target[2] - this.pinnedCam.pos[2],
+    ).normalize();
+    this.debugFreeFlyPos.copy(camera.position);
+    this.debugFreeFlyYaw = Math.atan2(dir.z, dir.x);
+    this.debugFreeFlyPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), -1.45, 1.45);
+    const focus = new THREE.Vector3(
+      this.pinnedCam.target[0],
+      this.pinnedCam.target[1],
+      this.pinnedCam.target[2],
+    );
+    this.world.prewarmAt(focus, camera);
+  }
+
+  snapAndPrewarmPlayer(player: RacerState): void {
+    this.player = player;
+    this.cameraRig.reset();
+    this.cameraRig.update(player, 0, 0);
+    const focus = new THREE.Vector3(
+      toSceneX(player.x),
+      ROAD_Y + (player.z ?? 0) * WORLD_SCALE,
+      toSceneZ(player.y),
+    );
+    this.world.prewarmAt(focus, this.cameraRig.camera);
+  }
+
+  getCurrentCameraSpec(): DevCameraSpec {
+    if (this.pinnedCam) {
+      return {
+        pos: [...this.pinnedCam.pos] as [number, number, number],
+        target: [...this.pinnedCam.target] as [number, number, number],
+        fov: this.pinnedCam.fov ?? Number(this.cameraRig.camera.fov.toFixed(2)),
+      };
+    }
+    const camera = this.cameraRig.camera;
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    const target = camera.position.clone().addScaledVector(dir, 50);
+    return {
+      pos: [camera.position.x, camera.position.y, camera.position.z],
+      target: [target.x, target.y, target.z],
+      fov: Number(camera.fov.toFixed(2)),
+    };
+  }
+
+  private getRoadMaterials(): { dirt: THREE.MeshStandardMaterial | null; asphalt: THREE.MeshStandardMaterial | null } {
+    const ribbon = this.world.devHandles.roadRibbon;
+    if (!ribbon) return { dirt: null, asphalt: null };
+    if (Array.isArray(ribbon.material)) {
+      return {
+        dirt: (ribbon.material[0] as THREE.MeshStandardMaterial) ?? null,
+        asphalt: (ribbon.material[1] as THREE.MeshStandardMaterial) ?? null,
+      };
+    }
+    const single = ribbon.material as THREE.MeshStandardMaterial;
+    return { dirt: single, asphalt: single };
+  }
+
+  getTuneState(): VisualTuneState {
+    const { hemi, sun, sunOffset, skyUniforms } = this.world.devHandles;
+    const chunks = this.world.chunks.uniforms;
+    const camTuning = this.cameraRig.getTuning();
+    const angles = offsetToSunAngles(sunOffset);
+    const fog = this.scene.fog instanceof THREE.Fog ? this.scene.fog : null;
+    const fogEnabled = Boolean(fog) && chunks.uFogFar.value < 50000;
+    const roadMats = this.getRoadMaterials();
+
+    const state: VisualTuneState = {
+      sunAzimuthDeg: angles.azimuthDeg,
+      sunElevationDeg: angles.elevationDeg,
+      sunIntensity: Number(sun.intensity.toFixed(2)),
+      sunColor: `#${sun.color.getHexString()}`,
+      ambientIntensity: Number(this.ambientLight.intensity.toFixed(2)),
+      hemiIntensity: Number(hemi.intensity.toFixed(2)),
+      hemiSkyColor: `#${hemi.color.getHexString()}`,
+      hemiGroundColor: `#${hemi.groundColor.getHexString()}`,
+      fogEnabled,
+      fogColor: `#${chunks.uFogColor.value.getHexString()}`,
+      fogNear: Math.round(fog ? fog.near : chunks.uFogNear.value),
+      fogFar: Math.round(fog ? fog.far : chunks.uFogFar.value),
+      toneMapping: toneMappingToName(this.renderer.toneMapping),
+      toneMappingExposure: Number(this.renderer.toneMappingExposure.toFixed(2)),
+      skyZenith: `#${skyUniforms.uZenith.value.getHexString()}`,
+      skyHorizon: `#${skyUniforms.uHorizon.value.getHexString()}`,
+      terrainTint: `#${chunks.uTerrainTint.value.getHexString()}`,
+      waterDeep: `#${chunks.uWaterDeep.value.getHexString()}`,
+      waterShallow: `#${chunks.uWaterShallow.value.getHexString()}`,
+      dirtRoadTint: `#${(roadMats.dirt?.color ?? new THREE.Color('#ffffff')).getHexString()}`,
+      asphaltRoadTint: `#${(roadMats.asphalt?.color ?? new THREE.Color('#ffffff')).getHexString()}`,
+      fov: camTuning.fov,
+      cameraHeight: camTuning.height,
+      cameraDistance: camTuning.distance,
+    };
+    if (!this.initialTuneState) {
+      this.initialTuneState = { ...state };
+    }
+    return state;
+  }
+
+  applyTuneState(partial: Partial<VisualTuneState>): void {
+    if (!this.initialTuneState) this.getTuneState();
+    const { hemi, sun, sunOffset, skyUniforms } = this.world.devHandles;
+    const chunks = this.world.chunks.uniforms;
+
+    if (partial.sunAzimuthDeg !== undefined || partial.sunElevationDeg !== undefined) {
+      const cur = offsetToSunAngles(sunOffset);
+      const next = sunAnglesToOffset(
+        partial.sunAzimuthDeg ?? cur.azimuthDeg,
+        partial.sunElevationDeg ?? cur.elevationDeg,
+        this.defaultSunRadius,
+      );
+      sunOffset.copy(next);
+      chunks.uSunDir.value.copy(sunOffset).normalize();
+    }
+    if (partial.sunIntensity !== undefined) sun.intensity = partial.sunIntensity;
+    if (partial.sunColor !== undefined) {
+      sun.color.set(partial.sunColor);
+      chunks.uSunColor.value.set(partial.sunColor);
+    }
+    if (partial.ambientIntensity !== undefined) this.ambientLight.intensity = partial.ambientIntensity;
+    if (partial.hemiIntensity !== undefined) hemi.intensity = partial.hemiIntensity;
+    if (partial.hemiSkyColor !== undefined) {
+      hemi.color.set(partial.hemiSkyColor);
+      chunks.uHemiSky.value.set(partial.hemiSkyColor);
+    }
+    if (partial.hemiGroundColor !== undefined) {
+      hemi.groundColor.set(partial.hemiGroundColor);
+      chunks.uHemiGround.value.set(partial.hemiGroundColor);
+    }
+    if (
+      partial.fogEnabled !== undefined ||
+      partial.fogColor !== undefined ||
+      partial.fogNear !== undefined ||
+      partial.fogFar !== undefined
+    ) {
+      const enabled = partial.fogEnabled ?? (this.scene.fog !== null);
+      const colorStr = partial.fogColor ?? `#${chunks.uFogColor.value.getHexString()}`;
+      const curFog = this.scene.fog instanceof THREE.Fog ? this.scene.fog : null;
+      const near = partial.fogNear ?? (curFog ? curFog.near : chunks.uFogNear.value);
+      const far = partial.fogFar ?? (curFog ? curFog.far : chunks.uFogFar.value);
+      if (enabled) {
+        if (!(this.scene.fog instanceof THREE.Fog)) {
+          this.scene.fog = new THREE.Fog(colorStr, near, far);
+        } else {
+          this.scene.fog.color.set(colorStr);
+          this.scene.fog.near = near;
+          this.scene.fog.far = far;
+        }
+        chunks.uFogColor.value.set(colorStr);
+        chunks.uFogNear.value = near;
+        chunks.uFogFar.value = Math.max(near + 1, far);
+        this.renderer.setClearColor(colorStr, 1);
+      } else {
+        this.scene.fog = null;
+        chunks.uFogNear.value = 100000;
+        chunks.uFogFar.value = 100000;
+      }
+    }
+    if (partial.toneMapping !== undefined) {
+      this.renderer.toneMapping = TONE_MAPPING_MAP[partial.toneMapping];
+    }
+    if (partial.toneMappingExposure !== undefined) {
+      this.renderer.toneMappingExposure = partial.toneMappingExposure;
+    }
+    if (partial.skyZenith !== undefined) skyUniforms.uZenith.value.set(partial.skyZenith);
+    if (partial.skyHorizon !== undefined) skyUniforms.uHorizon.value.set(partial.skyHorizon);
+    if (partial.terrainTint !== undefined) chunks.uTerrainTint.value.set(partial.terrainTint);
+    if (partial.waterDeep !== undefined) chunks.uWaterDeep.value.set(partial.waterDeep);
+    if (partial.waterShallow !== undefined) chunks.uWaterShallow.value.set(partial.waterShallow);
+    const roadMats = this.getRoadMaterials();
+    if (partial.dirtRoadTint !== undefined && roadMats.dirt) roadMats.dirt.color.set(partial.dirtRoadTint);
+    if (partial.asphaltRoadTint !== undefined && roadMats.asphalt) roadMats.asphalt.color.set(partial.asphaltRoadTint);
+
+    if (
+      partial.fov !== undefined ||
+      partial.cameraHeight !== undefined ||
+      partial.cameraDistance !== undefined
+    ) {
+      this.cameraRig.setTuning({
+        fov: partial.fov,
+        height: partial.cameraHeight,
+        distance: partial.cameraDistance,
+      });
+      if (partial.fov !== undefined) {
+        if (this.pinnedCam) this.pinnedCam.fov = partial.fov;
+        this.cameraRig.camera.fov = partial.fov;
+        this.cameraRig.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  resetTuneState(): VisualTuneState {
+    if (this.initialTuneState) {
+      this.applyTuneState(this.initialTuneState);
+    }
+    return this.getTuneState();
+  }
+
+  setDrivingLineMode(mode: DrivingLineMode): void {
+    this.world.setRacingLineMode(mode);
+  }
+
+  setRacers(racers: RacerState[], smoothFromAttract = false): void {
+    this.disposeCars();
+    for (const racer of racers) {
+      const view = new CarView(racer.carId, racer.palette, racer.number, racer.isPlayer);
+      this.cars.set(racer.id, view);
+      this.carRoot.add(view.group);
+      if (racer.isPlayer) {
+        this.playerCar = view;
+        this.player = racer;
+      }
+    }
+    if (smoothFromAttract && this.attractInitialized) {
+      this.cameraRig.syncFromWorld(this.attractCamPos, this.attractCamLook);
+    } else {
+      this.cameraRig.reset();
+    }
+    this.canvas.dataset.cameraMode = 'top';
+  }
+
+  getAttractLeadState(time: number) {
+    const clock = this.reducedMotion ? 0 : time;
+    const baseDistance = this.track.length * this.track.attract.fraction + clock * 36;
+    const sample = sampleAtDistance(this.track, baseDistance);
+    const livery = AI_LIVERIES[0];
+    return {
+      carId: livery.carId,
+      palette: livery.palette,
+      x: sample.x,
+      y: sample.y,
+      angle: Math.atan2(sample.ty, sample.tx),
+      vx: sample.tx * 36,
+      vy: sample.ty * 36,
+      s: ((baseDistance % this.track.length) + this.track.length) % this.track.length,
+    };
+  }
+
+  /** Rain intensity and road wetness (0..1). Cheap to call every frame: it only touches the scene when the values change. */
+  setWeather(rain: number, wetness: number): void {
+    const r = Math.min(1, Math.max(0, rain));
+    const w = Math.min(1, Math.max(0, wetness));
+    if (Math.abs(r - this.rainLevel) < 0.002 && Math.abs(w - this.wetLevel) < 0.002) return;
+    this.rainLevel = r;
+    this.wetLevel = w;
+    this.world.setWeather(r, w);
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.color.copy(this.clearFogColor).lerp(this.stormFogColor, r);
+      fog.near = 210 - 80 * r;
+      fog.far = 720 - 240 * r;
+    }
+    this.weatherColor.copy(this.clearBackdrop).lerp(this.stormBackdrop, r);
+    this.renderer.setClearColor(this.weatherColor, 1);
+  }
+
+  seedRefDirtPlume(worldX: number, worldY: number, worldZ: number, angle: number): void {
+    this.fx.seedStaticDirtPlume(worldX, worldY, worldZ, angle);
+  }
+
+  resetMarks(): void {
+    this.skidIndex = 0;
+    this.lastSkidPos.clear();
+    for (let i = 0; i < this.maxSkids; i += 1) {
+      this.skidDummy.position.set(0, -999, 0);
+      this.skidDummy.scale.set(0, 0, 0);
+      this.skidDummy.updateMatrix();
+      this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+
+    this.dirtIndex = 0;
+    this.lastDirtPos.clear();
+    for (let i = 0; i < this.maxDirts; i += 1) {
+      this.dirtDummy.position.set(0, -999, 0);
+      this.dirtDummy.scale.set(0, 0, 0);
+      this.dirtDummy.updateMatrix();
+      this.dirtMesh.setMatrixAt(i, this.dirtDummy.matrix);
+    }
+    this.dirtMesh.instanceMatrix.needsUpdate = true;
+    this.lastWakePos.clear();
+    for (let i = 0; i < this.maxWakes; i += 1) {
+      this.wakes[i].life = 0;
+      this.wakeDummy.position.set(0, -999, 0);
+      this.wakeDummy.scale.set(0, 0, 0);
+      this.wakeDummy.updateMatrix();
+      this.wakeMesh.setMatrixAt(i, this.wakeDummy.matrix);
+    }
+    this.wakeMesh.instanceMatrix.needsUpdate = true;
+    this.fx.clear();
+    this.weatherFx.clear();
+  }
+
+  setGarageCar(carId: CarId, palette: CarPalette, number: number): void {
+    const key = `${carId}:${number}:${JSON.stringify(palette)}`;
+    if (key === this.garageCarKey && this.garageCarView) return;
+    this.garageCarKey = key;
+    if (this.garageCarView) {
+      this.garageRoom.turntable.remove(this.garageCarView.group);
+      this.garageCarView.dispose();
+      this.garageCarView = null;
+    }
+    const view = new CarView(carId, palette, number, false);
+    view.group.position.set(0, 0.12, 0);
+    view.group.rotation.y = 0;
+    this.garageRoom.turntable.add(view.group);
+    this.garageCarView = view;
+  }
+
+  setGarageFocus(focus: GarageFocus): void {
+    this.garageFocus = focus;
+    const preset = GARAGE_CAMERA_PRESETS[focus];
+    this.garageTargetYaw = preset.yaw;
+    this.garageTargetPitch = preset.pitch;
+    this.garageTargetDist = preset.distance;
+    this.garageTargetLook.set(preset.lookX, preset.lookY, preset.lookZ);
+    this.garageUserOrbited = false;
+    this.garageIdleTimer = 0;
+  }
+
+  orbitGarageCamera(deltaYaw: number, deltaPitch: number): void {
+    this.garageTargetYaw += deltaYaw;
+    this.garageTargetPitch = Math.max(0.08, Math.min(0.78, this.garageTargetPitch + deltaPitch));
+    this.garageUserOrbited = true;
+    this.garageIdleTimer = 0;
+  }
+
+  exitGarage(): void {
+    if (!this.garageRoom.root.visible) return;
+    this.garageRoom.root.visible = false;
+    this.world.root.visible = true;
+    this.skidMesh.visible = true;
+    this.dirtMesh.visible = true;
+    this.wakeMesh.visible = true;
+    this.fx.mesh.visible = true;
+    this.weatherFx.mesh.visible = true;
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.color.copy(this.clearFogColor).lerp(this.stormFogColor, this.rainLevel);
+      fog.near = 210 - 80 * this.rainLevel;
+      fog.far = 720 - 240 * this.rainLevel;
+    }
+    this.weatherColor.copy(this.clearBackdrop).lerp(this.stormBackdrop, this.rainLevel);
+    this.renderer.setClearColor(this.weatherColor, 1);
+  }
+
+  get voxelWorld(): VoxelWorld3D {
+    return this.world;
+  }
+
+  get currentQualityProfile(): QualityProfile {
+    return this.qualityProfile;
+  }
+
+  private syncRenderSize(): void {
+    const cw = this.canvas.clientWidth;
+    const ch = this.canvas.clientHeight;
+    if (cw <= 0 || ch <= 0) return;
+    const rawAspect = cw / ch;
+    let targetW = this.resScaler.currentWidth;
+    let targetH = this.resScaler.currentHeight;
+    if (rawAspect < 1.45) {
+      const aspect = Math.max(0.65, Math.min(1.45, rawAspect));
+      const budget = targetW * targetH;
+      targetW = Math.round(Math.sqrt(budget * aspect));
+      targetH = Math.round(targetW / aspect);
+    }
+    if (targetW === this.renderWidth && targetH === this.renderHeight) return;
+    this.renderWidth = targetW;
+    this.renderHeight = targetH;
+    this.renderer.setSize(targetW, targetH, false);
+    this.cameraRig.camera.aspect = targetW / targetH;
+    this.cameraRig.camera.updateProjectionMatrix();
+  }
+
+  renderGarage(dt: number): void {
+    this.syncRenderSize();
+    this.garageRoom.root.visible = true;
+    this.world.root.visible = false;
+    this.carRoot.visible = false;
+    this.attractRoot.visible = false;
+    this.skidMesh.visible = false;
+    this.dirtMesh.visible = false;
+    this.wakeMesh.visible = false;
+    this.fx.mesh.visible = false;
+    this.weatherFx.mesh.visible = false;
+
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.color.copy(this.garageFogColor);
+      fog.near = 26;
+      fog.far = 62;
+    }
+    this.renderer.setClearColor(this.garageBgColor, 1);
+
+    if (this.garageUserOrbited) {
+      this.garageIdleTimer += dt;
+    }
+    if (!this.reducedMotion && this.garageFocus === 'overview' && (!this.garageUserOrbited || this.garageIdleTimer > 3.5)) {
+      this.garageTargetYaw += dt * 0.16;
+    }
+
+    const alpha = Math.min(1, dt * 8.5);
+    this.garageYaw += (this.garageTargetYaw - this.garageYaw) * alpha;
+    this.garagePitch += (this.garageTargetPitch - this.garagePitch) * alpha;
+    this.garageDist += (this.garageTargetDist - this.garageDist) * alpha;
+    this.garageLook.lerp(this.garageTargetLook, alpha);
+
+    const cosP = Math.cos(this.garagePitch);
+    const camX = this.garageLook.x + Math.cos(this.garageYaw) * cosP * this.garageDist;
+    const camY = this.garageLook.y + Math.sin(this.garagePitch) * this.garageDist;
+    const camZ = this.garageLook.z + Math.sin(this.garageYaw) * cosP * this.garageDist;
+    this.cameraRig.camera.position.set(camX, camY, camZ);
+    this.cameraRig.camera.lookAt(this.garageLook);
+    const narrowBoost = this.cameraRig.camera.aspect < 1.35 ? Math.min(16, (1.35 - this.cameraRig.camera.aspect) * 24) : 0;
+    this.cameraRig.camera.fov = 44 + narrowBoost;
+    this.cameraRig.camera.updateProjectionMatrix();
+
+    this.garageCarView?.updateShowcase(dt);
+    setGlassSunLight(new THREE.Vector3(0.45, 0.82, 0.55).normalize(), 1.0, true);
+    this.renderer.render(this.scene, this.cameraRig.camera);
+  }
+
+  renderAttract(time: number, dt: number): void {
+    this.syncRenderSize();
+    if (this.garageRoom.root.visible) this.exitGarage();
+    this.carRoot.visible = false;
+    this.attractRoot.visible = true;
+    this.world.updateRacingLine(0, 0, 0, 0, false);
+
+    const clock = this.reducedMotion ? 0 : time;
+    const baseDistance = this.track.length * this.track.attract.fraction + clock * 36;
+    let leadScene = new THREE.Vector3();
+    let leadForward = new THREE.Vector3(1, 0, 0);
+
+    this.attractCars.forEach((view, index) => {
+      const ahead = index * 38;
+      const lateral = index === 0 ? 0 : index === 1 ? -16 : 16;
+      const sample = sampleAtDistance(this.track, baseDistance + ahead);
+      const worldX = sample.x + sample.nx * lateral;
+      const worldY = sample.y + sample.ny * lateral;
+      const fake = {
+        id: `attract-${index}`,
+        label: '',
+        carId: AI_LIVERIES[index].carId,
+        number: AI_LIVERIES[index].number,
+        isPlayer: false,
+        palette: AI_LIVERIES[index].palette,
+        skill: 1,
+        x: worldX,
+        y: worldY,
+        angle: Math.atan2(sample.ty, sample.tx),
+        vx: sample.tx * 36,
+        vy: sample.ty * 36,
+        steer: Math.sin(clock * 1.1 + index) * 0.12,
+        nitro: 0,
+        nitroActive: false,
+        drifting: false,
+        lap: 0,
+        s: 0,
+        progress: 0,
+        startedLap: true,
+        passedHalf: false,
+        finished: false,
+        finishTime: null,
+        lapStartTime: 0,
+        bestLapMs: null,
+        lastLapMs: null,
+        lapTimes: [],
+        stuckTime: 0,
+        impact: 0,
+        padCooldown: 0,
+        prevX: worldX,
+        prevY: worldY,
+        prevAngle: Math.atan2(sample.ty, sample.tx),
+        wrongWay: false,
+        wrongWayTime: 0,
+        yawRate: 0,
+        longAccel: 0,
+      } as RacerState;
+      view.update(fake, dt);
+      if (index === 0) {
+        leadScene = new THREE.Vector3(toSceneX(worldX), ROAD_Y, toSceneZ(worldY));
+        leadForward = new THREE.Vector3(sample.tx, 0, sample.ty);
+      }
+    });
+
+    const focus = new THREE.Vector3(leadScene.x, 1.2, leadScene.z);
+    this.world.update(time, dt, focus, this.reducedMotion, this.cameraRig.camera);
+    this.weatherFx.update(dt, focus, this.reducedMotion ? 0 : this.rainLevel);
+
+    // Attract view: pleasant overview follow (menu demo only)
+    const desired = leadScene.clone().addScaledVector(leadForward, -26).add(new THREE.Vector3(0, 14.0, 0));
+    const look = leadScene.clone().addScaledVector(leadForward, 24).add(new THREE.Vector3(0, 1.5, 0));
+
+    if (!this.attractInitialized) {
+      this.attractCamPos.copy(desired);
+      this.attractCamLook.copy(look);
+      this.attractInitialized = true;
+    } else {
+      const alpha = Math.min(1, dt * 2.8);
+      this.attractCamPos.lerp(desired, alpha);
+      this.attractCamLook.lerp(look, alpha);
+    }
+
+    this.cameraRig.camera.position.copy(this.attractCamPos);
+    this.cameraRig.camera.lookAt(this.attractCamLook);
+    const narrowBoost = this.cameraRig.camera.aspect < 1.35 ? Math.min(16, (1.35 - this.cameraRig.camera.aspect) * 24) : 0;
+    this.cameraRig.camera.fov = 54 + narrowBoost;
+    this.cameraRig.camera.updateProjectionMatrix();
+
+    const sunInfo = this.world.getSunLight();
+    setGlassSunLight(sunInfo.dir, sunInfo.strength, true);
+
+    this.renderer.render(this.scene, this.cameraRig.camera);
+  }
+
+  renderEditor(focusWorldX: number, focusWorldY: number, zoomSceneY: number, time: number, dt: number): void {
+    this.syncRenderSize();
+    if (this.garageRoom.root.visible) this.exitGarage();
+    this.world.root.visible = true;
+    this.carRoot.visible = false;
+    this.attractRoot.visible = false;
+    this.world.updateRacingLine(0, 0, 0, 0, false);
+
+    const sx = toSceneX(focusWorldX);
+    const sz = toSceneZ(focusWorldY);
+    const focus = new THREE.Vector3(sx, ROAD_Y, sz);
+    this.cameraRig.camera.position.set(sx, ROAD_Y + zoomSceneY, sz + zoomSceneY * 0.25);
+    this.cameraRig.camera.lookAt(focus);
+    this.cameraRig.camera.fov = 52;
+    this.cameraRig.camera.updateProjectionMatrix();
+
+    this.world.update(time, dt, focus, this.reducedMotion, this.cameraRig.camera);
+    this.renderer.render(this.scene, this.cameraRig.camera);
+  }
+
+  screenToWorld(clientX: number, clientY: number): { x: number; y: number } | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.editorNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.editorRaycaster.setFromCamera(this.editorNdc, this.cameraRig.camera);
+    if (!this.editorRaycaster.ray.intersectPlane(this.editorPlane, this.editorHit)) {
+      return null;
+    }
+    return {
+      x: this.editorHit.x / WORLD_SCALE + WORLD_CENTER_X,
+      y: this.editorHit.z / WORLD_SCALE + WORLD_CENTER_Y,
+    };
+  }
+
+  renderRace(
+    racers: RacerState[],
+    player: RacerState,
+    time: number,
+    dt: number,
+    impact: number,
+    mode: 'countdown' | 'racing' | 'finished' | 'paused' | RenderMode,
+    alpha = 1,
+  ): void {
+    this.syncRenderSize();
+    if (this.garageRoom.root.visible) this.exitGarage();
+    this.player = player;
+    this.carRoot.visible = true;
+    this.attractRoot.visible = false;
+    const isPaused = mode === 'paused' || this.photoFrozen;
+    const effectiveDt = isPaused ? 0 : dt;
+    const worldTime = this.photoFrozen ? 0 : time;
+    const worldReducedMotion = this.photoFrozen ? true : this.reducedMotion;
+
+    for (const racer of racers) {
+      const src = racer.id === player.id ? player : racer;
+      const prevX = src.prevX ?? src.x;
+      const prevY = src.prevY ?? src.y;
+      const prevZ = src.prevZ ?? src.z ?? 0;
+      const prevAngle = src.prevAngle ?? src.angle;
+      const diffAngle = Math.atan2(Math.sin(src.angle - prevAngle), Math.cos(src.angle - prevAngle));
+      const interpAngle = prevAngle + diffAngle * alpha;
+      const interpX = THREE.MathUtils.lerp(prevX, src.x, alpha);
+      const interpY = THREE.MathUtils.lerp(prevY, src.y, alpha);
+      const interpZ = THREE.MathUtils.lerp(prevZ, src.z ?? 0, alpha);
+      const trackHit = nearestOnTrack(this.track, interpX, interpY, interpZ);
+      const offroad = trackHit.distance > this.track.width / 2 + this.track.shoulder * 0.45;
+      // Cosmetic slope pitch (V3): sample across a wider 40-wu baseline so discrete
+      // voxel steps don't cause pitch chatter on steep ramps.
+      const grid = this.world.grid;
+      const cosH = Math.cos(interpAngle);
+      const sinH = Math.sin(interpAngle);
+      const zAhead =
+        0.5 *
+        (grid.groundHeightForWorld(interpX + cosH * 14, interpY + sinH * 14, interpZ) +
+          grid.groundHeightForWorld(interpX + cosH * 24, interpY + sinH * 24, interpZ));
+      const zBehind =
+        0.5 *
+        (grid.groundHeightForWorld(interpX - cosH * 14, interpY - sinH * 14, interpZ) +
+          grid.groundHeightForWorld(interpX - cosH * 24, interpY - sinH * 24, interpZ));
+      const pitchRad = THREE.MathUtils.clamp(Math.atan2(zAhead - zBehind, 38), -0.82, 0.82);
+      this.cars
+        .get(racer.id)
+        ?.update(src, effectiveDt, interpX, interpY, interpAngle, offroad, interpZ, pitchRad);
+
+      // Emit cosmetic Teardown paint/spark micro-voxel debris on hard bumps (cars stay undamaged)
+      if (!isPaused && src.impact > 0.48) {
+        const lastBurst = this.lastCarBurstAt.get(racer.id) ?? -99;
+        if (time - lastBurst > 0.25) {
+          this.lastCarBurstAt.set(racer.id, time);
+          this.world.debris.spawnBurst({
+            x: interpX,
+            y: interpY,
+            z: interpZ + 2,
+            material: 15,
+            count: 8,
+            speed: 55,
+            colorHex: src.palette.body,
+          });
+        }
+      }
+
+      // Deposit permanent tire ruts on offroad soil/grass and muddy dirt road sections
+      const speed = Math.hypot(src.vx, src.vy);
+      if ((offroad || src.surface === 'dirt') && speed > 12 && !isPaused) {
+        const lastDirt = this.lastDirtPos.get(racer.id);
+        const dirtDist = lastDirt ? Math.hypot(interpX - lastDirt.x, interpY - lastDirt.y) : 999;
+        if (dirtDist >= 0.56) {
+          this.lastDirtPos.set(racer.id, { x: interpX, y: interpY });
+
+          const sceneX = toSceneX(interpX);
+          const sceneZ = toSceneZ(interpY);
+          const cosA = Math.cos(interpAngle);
+          const sinA = Math.sin(interpAngle);
+          const rearX = -0.95;
+          const trackY = src.surface === 'dirt' ? ROAD_Y + 0.036 : ROAD_Y + 0.022;
+          for (const side of [-1.22, 1.22]) {
+            const markX = sceneX + rearX * cosA - side * sinA;
+            const markZ = sceneZ + rearX * sinA + side * cosA;
+            this.dirtDummy.position.set(markX, trackY, markZ);
+            this.dirtDummy.rotation.set(0, -interpAngle, 0);
+            this.dirtDummy.scale.set(1, 1, 1);
+            this.dirtDummy.updateMatrix();
+            this.dirtMesh.setMatrixAt(this.dirtIndex, this.dirtDummy.matrix);
+            this.dirtIndex = (this.dirtIndex + 1) % this.maxDirts;
+          }
+          this.dirtMesh.instanceMatrix.needsUpdate = true;
+        }
+      } else {
+        this.lastDirtPos.delete(racer.id);
+      }
+
+      // Expanding water ripples when driving through puddles
+      if (src.surface === 'puddle' && speed > 10 && !isPaused) {
+        const lastWake = this.lastWakePos.get(racer.id);
+        const wakeDist = lastWake ? Math.hypot(interpX - lastWake.x, interpY - lastWake.y) : 999;
+        if (wakeDist >= 1.45) {
+          this.lastWakePos.set(racer.id, { x: interpX, y: interpY });
+          const sceneX = toSceneX(interpX);
+          const sceneZ = toSceneZ(interpY);
+          const cosA = Math.cos(interpAngle);
+          const sinA = Math.sin(interpAngle);
+          for (const side of [-1.15, 1.15]) {
+            const w = this.wakes[this.wakeIndex];
+            w.x = sceneX - 0.35 * cosA - side * sinA;
+            w.z = sceneZ - 0.35 * sinA + side * cosA;
+            w.life = w.maxLife;
+            this.wakeIndex = (this.wakeIndex + 1) % this.maxWakes;
+          }
+        }
+      } else {
+        this.lastWakePos.delete(racer.id);
+      }
+
+      if (src.drifting && speed > 32 && !isPaused) {
+        const last = this.lastSkidPos.get(racer.id);
+        const dist = last ? Math.hypot(interpX - last.x, interpY - last.y) : 999;
+        if (dist >= 0.58) {
+          this.lastSkidPos.set(racer.id, { x: interpX, y: interpY });
+
+          const sceneX = toSceneX(interpX);
+          const sceneZ = toSceneZ(interpY);
+          const cosA = Math.cos(interpAngle);
+          const sinA = Math.sin(interpAngle);
+
+          // Rear wheel offsets relative to car heading
+          const rearX = -0.95;
+          for (const side of [-1.22, 1.22]) {
+            const markX = sceneX + rearX * cosA - side * sinA;
+            const markZ = sceneZ + rearX * sinA + side * cosA;
+
+            this.skidDummy.position.set(markX, ROAD_Y + 0.024, markZ);
+            this.skidDummy.rotation.set(0, -interpAngle, 0);
+            this.skidDummy.scale.set(1, 1, 1);
+            this.skidDummy.updateMatrix();
+
+            this.skidMesh.setMatrixAt(this.skidIndex, this.skidDummy.matrix);
+            this.skidIndex = (this.skidIndex + 1) % this.maxSkids;
+          }
+          this.skidMesh.instanceMatrix.needsUpdate = true;
+        }
+      } else {
+        this.lastSkidPos.delete(racer.id);
+      }
+
+      // Dirt thrown up by the tyres, drift smoke and collision sparks.
+      // Base Camp's dirt sector is visual-only material (grip-neutral), so
+      // tyre dust is keyed off the actual ground material here.
+      if (!isPaused && !this.reducedMotion) {
+        const groundMat = this.voxelWorld.grid.getMaterialAtWorld(interpX, interpY);
+        const dirtRoad = groundMat === MAT_ROAD_DIRT || groundMat === MAT_TRACK || groundMat === MAT_DIRT;
+        this.fx.emitForRacer(src, interpX, interpY, interpAngle, effectiveDt, this.wetLevel, dirtRoad);
+      }
+    }
+    this.fx.update(this.reducedMotion ? 0 : effectiveDt);
+
+    if (!isPaused) {
+      let wakeDirty = false;
+      for (let i = 0; i < this.maxWakes; i += 1) {
+        const w = this.wakes[i];
+        if (w.life <= 0) continue;
+        w.life = Math.max(0, w.life - effectiveDt);
+        const progress = 1 - w.life / w.maxLife;
+        if (w.life <= 0) {
+          this.wakeDummy.position.set(0, -999, 0);
+          this.wakeDummy.scale.set(0, 0, 0);
+        } else {
+          const s = 0.65 + progress * 2.1;
+          this.wakeDummy.position.set(w.x, ROAD_Y + 0.072, w.z);
+          this.wakeDummy.rotation.set(0, 0, 0);
+          this.wakeDummy.scale.set(s, 1, s);
+        }
+        this.wakeDummy.updateMatrix();
+        this.wakeMesh.setMatrixAt(i, this.wakeDummy.matrix);
+        wakeDirty = true;
+      }
+      if (wakeDirty) this.wakeMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    const playerSpeed = Math.hypot(player.vx, player.vy);
+    // Gate visuals highlight the next gate on gate worlds (alpine + events);
+    // worlds without checkpoint visuals treat this as a no-op.
+    this.world.setActiveCheckpoint(player.nextGate ?? 1);
+    this.world.setRacingLineConfig(getCar(player.carId), getTire(player.tire), this.wetLevel);
+    this.world.updateRacingLine(player.x, player.y, player.angle, playerSpeed, true);
+
+    const playerView = this.cars.get(player.id);
+    this.playerCar = playerView ?? null;
+
+    if (this.playerCar) {
+      this.playerCar.group.visible = true;
+      this.playerCar.setTopdownHighlight(!this.photoFrozen && mode === 'countdown');
+      this.playerCar.setPlayerMarkerVisible(!this.photoFrozen);
+    }
+
+    const playerPrevX = player.prevX ?? player.x;
+    const playerPrevY = player.prevY ?? player.y;
+    const playerPrevZ = player.prevZ ?? player.z ?? 0;
+    const playerPrevAngle = player.prevAngle ?? player.angle;
+    const playerDiff = Math.atan2(Math.sin(player.angle - playerPrevAngle), Math.cos(player.angle - playerPrevAngle));
+    const playerInterpAngle = playerPrevAngle + playerDiff * alpha;
+    const playerInterpX = THREE.MathUtils.lerp(playerPrevX, player.x, alpha);
+    const playerInterpY = THREE.MathUtils.lerp(playerPrevY, player.y, alpha);
+    const playerInterpZ = THREE.MathUtils.lerp(playerPrevZ, player.z ?? 0, alpha);
+    const interpPlayer = {
+      ...player,
+      x: playerInterpX,
+      y: playerInterpY,
+      z: playerInterpZ,
+      angle: playerInterpAngle,
+    };
+
+    const useOverrideCam = Boolean(this.pinnedCam || this.debugFreeFly);
+    if (useOverrideCam) {
+      this.updateDebugFreeFly();
+    }
+
+    const focus = this.pinnedCam
+      ? new THREE.Vector3(this.pinnedCam.target[0], this.pinnedCam.target[1], this.pinnedCam.target[2])
+      : this.debugFreeFly
+        ? new THREE.Vector3(
+            this.debugFreeFlyPos.x + Math.cos(this.debugFreeFlyYaw) * 35,
+            ROAD_Y,
+            this.debugFreeFlyPos.z + Math.sin(this.debugFreeFlyYaw) * 35,
+          )
+        : new THREE.Vector3(toSceneX(playerInterpX), ROAD_Y + playerInterpZ * WORLD_SCALE, toSceneZ(playerInterpY));
+    if (!this.photoFrozen && effectiveDt > 0 && this.resScaler.recordFrame(effectiveDt, this.renderer)) {
+      this.syncRenderSize();
+    }
+    this.world.update(worldTime, effectiveDt, focus, worldReducedMotion, this.cameraRig.camera);
+    if (!this.photoFrozen) {
+      this.weatherFx.update(effectiveDt, focus, this.reducedMotion ? 0 : this.rainLevel);
+    }
+
+    // Update the top-down camera rig with the smoothly interpolated player.
+    if (!useOverrideCam) {
+      this.cameraRig.update(interpPlayer, effectiveDt, this.photoFrozen ? 0 : impact);
+    }
+    this.updateDebugContactProbe(interpPlayer);
+    this.updateDebugRouteTarget(interpPlayer);
+
+    const sunInfo = this.world.getSunLight();
+    setGlassSunLight(sunInfo.dir, sunInfo.strength, true);
+
+    this.renderer.render(this.scene, this.cameraRig.camera);
+    this.effekseerFx.update(effectiveDt, isPaused);
+    this.effekseerFx.draw(this.cameraRig.camera, this.renderer);
+  }
+
+  syncArcade(
+    arcade: ArcadeSimState | null,
+    racers: RacerState[],
+    events: ArcadeFxEvent[],
+    time: number,
+    dt: number,
+  ): void {
+    for (const ev of events) {
+      const owner = ev.racerId ? racers.find((r) => r.id === ev.racerId) : undefined;
+      const groundZ = this.world.grid.groundHeightForWorld(ev.x, ev.y, owner?.z ?? 0);
+      const playedEfk = this.effekseerFx.spawn(ev, groundZ);
+      if (!playedEfk) {
+        this.spriteFx.spawn(ev);
+      }
+    }
+    this.spriteFx.update(dt, racers);
+    this.effekseerFx.syncLoopingEffects(racers, (x, y, hint) =>
+      this.world.grid.groundHeightForWorld(x, y, hint ?? 0),
+    );
+    if (arcade) {
+      this.arcadeVisuals.sync(arcade.pickups, arcade.projectiles, arcade.mines, racers, time);
+    } else {
+      this.arcadeVisuals.clear();
+    }
+  }
+
+  clearArcade(): void {
+    this.spriteFx.clear();
+    this.effekseerFx.clear();
+    this.arcadeVisuals.clear();
+  }
+
+  dispose(): void {
+    this.setDebugFreeFly(false);
+    this.world.dispose?.();
+    this.spriteFx.dispose();
+    this.effekseerFx.dispose();
+    this.arcadeVisuals.dispose();
+    this.disposeCars();
+    this.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        for (const item of material) this.disposeMaterial(item);
+      } else if (material) {
+        this.disposeMaterial(material);
+      }
+    });
+    this.renderer.dispose();
+  }
+
+  private disposeMaterial(material: THREE.Material): void {
+    const typed = material as THREE.MeshLambertMaterial & { map?: THREE.Texture };
+    if (typed.map) typed.map.dispose();
+    material.dispose();
+  }
+
+  private disposeCars(): void {
+    for (const view of this.cars.values()) {
+      this.carRoot.remove(view.group);
+      view.group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const material = mesh.material;
+        if (Array.isArray(material)) {
+          material.forEach((item) => {
+            const typed = item as THREE.MeshLambertMaterial & { map?: THREE.Texture };
+            typed.map?.dispose();
+            item.dispose();
+          });
+        } else if (material) {
+          const typed = material as THREE.MeshLambertMaterial & { map?: THREE.Texture };
+          typed.map?.dispose();
+          material.dispose();
+        }
+      });
+    }
+    this.cars.clear();
+    this.playerCar = null;
+  }
+}

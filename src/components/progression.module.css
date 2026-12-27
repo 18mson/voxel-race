@@ -1,0 +1,359 @@
+/* Styles for the level / XP system. Uses CSS modules so it cannot collide with the global stylesheet. */
+
+.ringBadge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 auto;
+}
+
+.ringSvg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ringOuter {
+  fill: rgba(8, 16, 28, 0.9);
+  stroke: rgba(46, 230, 255, 0.36);
+  stroke-width: 1.5;
+  stroke-dasharray: 8 4;
+}
+
+.ringTrack {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 6;
+}
+
+.ringFill {
+  fill: none;
+  stroke: #ff8f3d;
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.8s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+.ringCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px;
+}
+
+.ringLevel {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ringXp {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #9cecff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 320px;
+}
+
+.badgeTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.levelChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 2px solid #ffd45a;
+  border-radius: 6px;
+  background: rgba(255, 212, 90, 0.14);
+  color: #ffd45a;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.levelChip small {
+  font-size: 0.7em;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+
+.xpText {
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+.bar {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffb347, #ffd45a);
+  transition: width 0.9s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+.xpPanel {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 212, 90, 0.4);
+  border-radius: 8px;
+  background: rgba(255, 212, 90, 0.07);
+}
+
+.xpHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.xpTotal {
+  color: #ffd45a;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rows li span:last-child {
+  font-variant-numeric: tabular-nums;
+  color: #ffd45a;
+}
+
+.levelUp {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(86, 214, 120, 0.16);
+  border: 1px solid rgba(86, 214, 120, 0.55);
+  color: #8ff0a8;
+  font-weight: 700;
+}
+
+.unlockList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 600;
+}
+
+/* Locked cars in the garage / lobby */
+.lockedPreview {
+  position: relative;
+}
+
+.lockedPreview > :not(.lockStageBadge) {
+  filter: brightness(0.28) grayscale(0.8);
+  opacity: 0.72;
+}
+
+.lockStageBadge {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 20px);
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px dashed #ffd45a;
+  border-radius: 8px;
+  background: rgba(10, 19, 30, 0.92);
+  color: #ffd45a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lockedCard {
+  opacity: 0.66;
+  filter: grayscale(0.6);
+  position: relative;
+}
+
+.lockTag {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid #ffd45a;
+  color: #ffd45a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.lockNote {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed #ffd45a;
+  border-radius: 6px;
+  color: #ffd45a;
+  font-weight: 700;
+}
+
+.pillLocked {
+  opacity: 0.55;
+}
+
+/* Tyre picker (garage) and weather picker (track select) */
+.tireBlock {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.tireRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tireBtn {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 8px 6px;
+  border: 1.5px solid rgba(46, 230, 255, 0.24);
+  border-radius: 8px;
+  background: rgba(14, 28, 44, 0.72);
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.tireBtn:hover {
+  border-color: var(--cyan);
+  background: rgba(22, 46, 70, 0.88);
+}
+
+.tireBtn strong {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.tireBtn[data-selected='true'] {
+  border-color: var(--orange);
+  background: rgba(255, 143, 61, 0.16);
+  color: #ffffff;
+}
+
+.tireBtn[data-locked='true'] {
+  opacity: 0.6;
+  filter: grayscale(0.6);
+}
+
+.tireLock {
+  font-size: 0.68rem;
+  color: #ffd45a;
+  font-weight: 800;
+}
+
+.tireInfo {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.tireEffects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  opacity: 0.92;
+}
+
+.good {
+  color: #8ff0a8;
+}
+
+.bad {
+  color: #ff9d8a;
+}
+
+.weatherRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.weatherBtn {
+  display: grid;
+  gap: 4px;
+  padding: 10px 8px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weatherBtn[data-selected='true'] {
+  border-color: #ffd45a;
+  background: rgba(255, 212, 90, 0.16);
+}
+
+.weatherBtn span {
+  font-size: 0.78rem;
+  opacity: 0.85;
+}
+
+.hudWeather strong {
+  color: #9fd4ff;
+}
