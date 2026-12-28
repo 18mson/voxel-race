@@ -774,7 +774,7 @@ export default function GameApp() {
        <h1 className="sr-only">Voxel Race</h1>
 
       <AppTopBar
-        hidden={!showChrome}
+        hidden={!showChrome || screen === 'garage' || screen === 'circuit'}
         authUsername={authUsername}
         playerName={playerName}
         trackName={displayTrack.name}
