@@ -14,6 +14,7 @@ import { createForzaRacingLine } from './racingLineMesh';
 import { VISUAL_CONFIG } from './visualConfig';
 import { ChunkMeshManager } from './voxelChunks';
 import { createCloudLayer, createVoxelSky } from './world/clouds';
+import { createCrownlineCityDecor } from './world/cityDecor';
 import {
   buildInstancedVoxelProps,
   createCheckpointGateGroup,
@@ -131,6 +132,15 @@ export function createVoxelWorld(
   if (track.name === 'Ref Diorama') farTerrain.visible = false;
   root.add(farTerrain);
 
+  // Vast outer grass skirt beneath farTerrain so terrain edges are never visible against the sky
+  const outerGroundMat = new THREE.MeshLambertMaterial({ color: '#6ab43e', flatShading: true });
+  const outerGround = new THREE.Mesh(new THREE.PlaneGeometry(4800, 4800), outerGroundMat);
+  outerGround.rotation.x = -Math.PI / 2;
+  outerGround.position.set(toSceneX(grid.worldWidth * 0.5), ROAD_Y - 1.2, toSceneZ(grid.worldHeight * 0.5));
+  outerGround.receiveShadow = true;
+  if (track.name === 'Ref Diorama') outerGround.visible = false;
+  root.add(outerGround);
+
   const roadRibbon = createRoadRibbon(track, grid);
   if (roadRibbon) root.add(roadRibbon);
   if (track.name === 'Ref Diorama') {
@@ -147,6 +157,9 @@ export function createVoxelWorld(
 
   let propsGroup = buildInstancedVoxelProps(grid, track);
   root.add(propsGroup);
+
+  const cityDecor = isCircuit ? createCrownlineCityDecor(track, grid) : null;
+  if (cityDecor) root.add(cityDecor);
 
   const tunnelGroup = createTunnelGroup(track);
   if (tunnelGroup) root.add(tunnelGroup);
@@ -298,6 +311,18 @@ export function createVoxelWorld(
     (farTerrain.material as THREE.Material).dispose();
     if (foamGroup) disposeWaterfallFoam(foamGroup);
     if (riverEnhancements) disposeWaterfallFoam(riverEnhancements);
+    outerGround.geometry.dispose();
+    outerGroundMat.dispose();
+    if (cityDecor) {
+      cityDecor.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else if (mat) mat.dispose();
+      });
+      root.remove(cityDecor);
+    }
     if (tunnelGroup) disposeTunnelGroup(tunnelGroup);
   };
 

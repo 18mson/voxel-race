@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FLAG_ROAD, FLAG_SHOULDER, VoxelGrid } from '../voxel/grid';
+import { VoxelGrid } from '../voxel/grid';
 import { MAT_AIR, MAT_DIRT, MAT_GRASS, getMaterialDef } from '../voxel/materials';
 import { ROAD_Y, WORLD_SCALE, toSceneX, toSceneZ } from './constants';
 
@@ -59,7 +59,6 @@ export function createFarTerrain(grid: VoxelGrid, stepCols: number, terraceLevel
       // Use the minimum ground height across the coarse cell so hillside cells
       // never jut above an adjacent cut-in road as floating boxes.
       let minH = 255;
-      let touchesRoad = false;
       let chosenMat = grid.materials[cy0 * grid.colsX + cx0];
       for (let cy = cy0; cy < cy1; cy += 1) {
         const row = cy * grid.colsX;
@@ -70,14 +69,11 @@ export function createFarTerrain(grid: VoxelGrid, stepCols: number, terraceLevel
             minH = h;
             chosenMat = grid.materials[sIdx];
           }
-          if ((grid.flags[sIdx] & (FLAG_ROAD | FLAG_SHOULDER)) !== 0) {
-            touchesRoad = true;
-          }
         }
       }
       mats[idx] = chosenMat;
-      // Omit farTerrain on road-touching cells (streamed chunks render roads cleanly).
-      if (chosenMat !== MAT_AIR && !touchesRoad) {
+      // Fill beneath road-touching cells too (sunk by SINK_WU) so no blue sky gaps ever show at road edges.
+      if (chosenMat !== MAT_AIR) {
         tops[idx] = quantize(minH);
       }
     }

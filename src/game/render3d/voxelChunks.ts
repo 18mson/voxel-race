@@ -163,9 +163,9 @@ export function createVoxelChunkMaterial(
         float isBoost = mod(floor(flags * 0.5), 2.0);
         float isWater = mod(floor(flags * 0.25), 2.0);
 
-        // Subtle micro-voxel surface grain (<= +/-1.1%, keeping total grass variation <=4%)
+        // Subtle micro-voxel surface grain (keep grass nearly uniform with minimal noise)
         vec2 microCell = floor(vWorldPos.xz * 4.0 + vWorldPos.y * 2.0);
-        float grain = (hashCell(microCell) - 0.5) * 0.022;
+        float grain = (hashCell(microCell) - 0.5) * 0.008;
 
         vec3 albedo = (vColor + vec3(grain)) * uTerrainTint;
         if (uOutline > 0.5) {

@@ -1434,27 +1434,27 @@ export class Renderer3D {
           shaderFar: this.world.chunks.uniforms.uFogFar.value,
         };
       }
-      // Push fog well past the entire circuit so the overhead Select Track view never fades into sky color.
+      // Distant horizon fog: foreground start/finish & 2-3 curves stay crisp while skyline fades softly
       if (fog) {
         fog.color.copy(this.clearFogColor);
-        fog.near = 2200;
-        fog.far = 4800;
+        fog.near = 250;
+        fog.far = 880;
       }
-      this.world.chunks.uniforms.uFogNear.value = 2200;
-      this.world.chunks.uniforms.uFogFar.value = 4800;
+      this.world.chunks.uniforms.uFogNear.value = 250;
+      this.world.chunks.uniforms.uFogFar.value = 880;
       this.world.chunks.setOverviewRadius(true);
 
-      const lookX = toSceneX(1650);
-      const lookZ = toSceneZ(1360);
-      const lookOverview = new THREE.Vector3(lookX, ROAD_Y + 6, lookZ);
-      const pitch = (35 * Math.PI) / 180;
-      const baseYaw = 2.05;
-      const yaw = baseYaw + (this.reducedMotion ? 0 : time * 0.03);
-      const dist = 760;
+      const lookX = toSceneX(1130);
+      const lookZ = toSceneZ(2230);
+      const lookOverview = new THREE.Vector3(lookX, ROAD_Y + 24.0, lookZ);
+      const pitch = (18 * Math.PI) / 180;
+      const baseYaw = 2.22;
+      const yaw = baseYaw + (this.reducedMotion ? 0 : Math.sin(time * 0.25) * 0.045);
+      const dist = 156;
       const cosP = Math.cos(pitch);
       const ovPos = new THREE.Vector3(
         lookX + Math.cos(yaw) * cosP * dist,
-        ROAD_Y + 6 + Math.sin(pitch) * dist,
+        ROAD_Y + 24.0 + Math.sin(pitch) * dist,
         lookZ + Math.sin(yaw) * cosP * dist,
       );
       this.world.update(time, dt, lookOverview, this.reducedMotion, this.cameraRig.camera);

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { QualityProfile } from '../qualityProfile';
-import { createCloudTexture } from '../textures';
 import { VISUAL_CONFIG } from '../visualConfig';
 
 export function createVoxelSky(): THREE.Mesh {
@@ -31,12 +30,9 @@ export function createVoxelSky(): THREE.Mesh {
       varying vec3 vWorldPosition;
       void main() {
         float h = normalize(vWorldPosition).y;
-        vec3 zenith = uZenith;
-        vec3 horizon = uHorizon;
-        vec3 lower = uLower;
         vec3 col = h > 0.0
-          ? mix(horizon, zenith, smoothstep(0.0, 0.58, h))
-          : mix(horizon, lower, smoothstep(0.0, -0.25, h));
+          ? mix(uHorizon, uZenith, smoothstep(0.0, 0.58, h))
+          : mix(uHorizon, uLower, smoothstep(0.0, -0.25, h));
         vec3 stormy = vec3(0.47, 0.52, 0.58) * (0.8 + 0.25 * clamp(h, 0.0, 1.0));
         col = mix(col, stormy, uRain * 0.88);
         vec2 pixel = floor(gl_FragCoord.xy);
@@ -53,91 +49,105 @@ export function createVoxelSky(): THREE.Mesh {
 }
 
 export interface CloudLayer {
-  readonly sprites: THREE.Sprite[];
   update: (time: number, focus: THREE.Vector3, reducedMotion: boolean, camera?: THREE.Camera) => void;
   setWeather: (rain: number) => void;
   dispose: () => void;
 }
 
+interface VoxelCloudCluster {
+  baseX: number;
+  y: number;
+  z: number;
+  speed: number;
+  blocks: { dx: number; dy: number; dz: number; sx: number; sy: number; sz: number }[];
+}
+
 export function createCloudLayer(root: THREE.Group, profile: QualityProfile): CloudLayer {
   const cCfg = VISUAL_CONFIG.clouds;
-  const cloudTexture = createCloudTexture(cCfg.textureSeed);
-  const sprites: THREE.Sprite[] = [];
   const cloudCount = profile.tier === 'mobile-low' ? cCfg.countMobile : cCfg.countDesktop;
+  const clusters: VoxelCloudCluster[] = [];
+  let totalBlocks = 0;
+
+  // Clouds strictly high in the north sky, far behind the city buildings
   for (let i = 0; i < cloudCount; i += 1) {
-    const material = new THREE.SpriteMaterial({
-      map: cloudTexture,
-      transparent: true,
-      opacity: cCfg.baseOpacity,
-      depthWrite: false,
-    });
-    const cloud = new THREE.Sprite(material);
-    const x = -650 + ((i * 197) % 1300);
-    const z = -500 + ((i * 271) % 1000);
-    const y = cCfg.yMin + (i % 7) * cCfg.yStep;
-    cloud.position.set(x, y, z);
-    cloud.scale.set(42 + (i % 5) * 11, 15 + (i % 4) * 5, 1);
-    cloud.userData.baseX = x;
-    cloud.userData.speed = 0.35 + (i % 4) * 0.14;
-    cloud.userData.baseOpacity = cCfg.baseOpacity;
-    sprites.push(cloud);
-    root.add(cloud);
+    const x = -900 + ((i * 223) % 1800);
+    const z = -540 - ((i * 197) % 420);
+    const y = 78 + (i % 6) * 9;
+    const speed = 0.45 + (i % 4) * 0.16;
+    const scale = 1.0 + (i % 4) * 0.25;
+    const blocks = [
+      { dx: 0, dy: 0, dz: 0, sx: 26 * scale, sy: 5.5 * scale, sz: 14 * scale },
+      { dx: -9 * scale, dy: 3.5 * scale, dz: 1.5 * scale, sx: 14 * scale, sy: 4.5 * scale, sz: 10 * scale },
+      { dx: 8 * scale, dy: 3.0 * scale, dz: -1.0 * scale, sx: 15 * scale, sy: 4.0 * scale, sz: 11 * scale },
+      { dx: -1 * scale, dy: 6.2 * scale, dz: 0.5 * scale, sx: 11 * scale, sy: 4.0 * scale, sz: 8 * scale },
+      { dx: 15 * scale, dy: -0.8 * scale, dz: 2.0 * scale, sx: 9 * scale, sy: 3.2 * scale, sz: 8 * scale },
+    ];
+    totalBlocks += blocks.length;
+    clusters.push({ baseX: x, y, z, speed, blocks });
   }
 
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const mat = new THREE.MeshLambertMaterial({
+    color: cCfg.dryColor,
+    emissive: new THREE.Color('#dbeafe'),
+    emissiveIntensity: 0.48,
+    flatShading: true,
+    fog: false,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, totalBlocks);
+  mesh.name = 'voxel-clouds';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+
+  const dummy = new THREE.Object3D();
   const dryCloud = new THREE.Color(cCfg.dryColor);
   const stormCloud = new THREE.Color(cCfg.stormColor);
-  const tint = new THREE.Color();
-  const cloudRay = new THREE.Vector3();
-  const cloudTo = new THREE.Vector3();
+  const shadeColor = new THREE.Color();
 
-  const update = (time: number, focus: THREE.Vector3, reducedMotion: boolean, camera?: THREE.Camera) => {
-    if (!reducedMotion) {
-      for (const cloud of sprites) {
-        const baseX = cloud.userData.baseX as number;
-        const speed = cloud.userData.speed as number;
-        cloud.position.x = baseX + ((time * speed) % 1200);
+  let instanceIdx = 0;
+  for (const cluster of clusters) {
+    for (let b = 0; b < cluster.blocks.length; b += 1) {
+      const blk = cluster.blocks[b];
+      dummy.position.set(cluster.baseX + blk.dx, cluster.y + blk.dy, cluster.z + blk.dz);
+      dummy.scale.set(blk.sx, blk.sy, blk.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(instanceIdx, dummy.matrix);
+      const shade = b === 4 ? 0.92 : b === 0 ? 0.96 : 1.0;
+      shadeColor.setRGB(shade, shade, Math.min(1, shade + 0.02));
+      mesh.setColorAt(instanceIdx, shadeColor);
+      instanceIdx += 1;
+    }
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  root.add(mesh);
+
+  const update = (time: number, _focus: THREE.Vector3, reducedMotion: boolean) => {
+    if (reducedMotion) return;
+    let idx = 0;
+    for (const cluster of clusters) {
+      const offsetX = ((cluster.baseX + 900 + time * cluster.speed) % 1800) - 900;
+      for (const blk of cluster.blocks) {
+        dummy.position.set(offsetX + blk.dx, cluster.y + blk.dy, cluster.z + blk.dz);
+        dummy.scale.set(blk.sx, blk.sy, blk.sz);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        idx += 1;
       }
     }
-    if (camera) {
-      cloudRay.copy(focus).sub(camera.position);
-      const rayLen = cloudRay.length();
-      if (rayLen > 1e-4) {
-        cloudRay.divideScalar(rayLen);
-        for (const cloud of sprites) {
-          cloudTo.copy(cloud.position).sub(camera.position);
-          const dist = cloudTo.length();
-          const proj = cloudTo.dot(cloudRay);
-          let fade = 1;
-          const nearFull = cloud.scale.x * 1.5;
-          const nearGone = cloud.scale.x * 3.4;
-          fade = Math.min(fade, Math.max(0, Math.min(1, (dist - nearFull) / (nearGone - nearFull))));
-          if (proj > 0 && proj < 320) {
-            const perp = Math.sqrt(Math.max(0, dist * dist - proj * proj));
-            fade = Math.min(fade, Math.max(0, Math.min(1, (perp - 16) / 30)));
-          }
-          const material = cloud.material as THREE.SpriteMaterial;
-          material.opacity = ((cloud.userData.baseOpacity as number) ?? cCfg.baseOpacity) * fade;
-        }
-      }
-    }
+    mesh.instanceMatrix.needsUpdate = true;
   };
 
   const setWeather = (rain: number) => {
-    tint.copy(dryCloud).lerp(stormCloud, rain);
-    for (const cloud of sprites) {
-      const material = cloud.material as THREE.SpriteMaterial;
-      material.color.copy(tint);
-      cloud.userData.baseOpacity = cCfg.baseOpacity + 0.15 * rain;
-      material.opacity = cloud.userData.baseOpacity;
-    }
+    mat.color.copy(dryCloud).lerp(stormCloud, rain);
   };
 
   const dispose = () => {
-    for (const cloud of sprites) {
-      (cloud.material as THREE.SpriteMaterial).dispose();
-    }
-    cloudTexture.dispose();
+    root.remove(mesh);
+    geo.dispose();
+    mat.dispose();
   };
 
-  return { sprites, update, setWeather, dispose };
+  return { update, setWeather, dispose };
 }
