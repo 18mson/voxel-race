@@ -1,53 +1,39 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-
-const COUNTDOWN_RANGES: Record<number, { start: number; end: number; fps: number }> = {
-  3: { start: 0, end: 18, fps: 22 },
-  2: { start: 19, end: 37, fps: 22 },
-  1: { start: 38, end: 55, fps: 22 },
-  0: { start: 56, end: 88, fps: 36 },
-};
-
-const COLS = 10;
-const ROWS = 10;
-
 export default function CountdownSprite({ value }: { value: number }) {
-  const key = value <= 0 ? 0 : value >= 3 ? 3 : value;
-  const range = COUNTDOWN_RANGES[key] ?? COUNTDOWN_RANGES[3];
-  const [frame, setFrame] = useState(range.start);
-
-  useEffect(() => {
-    setFrame(range.start);
-    const startedAt = performance.now();
-    let raf = 0;
-
-    const tick = (now: number) => {
-      const elapsedSec = (now - startedAt) / 1000;
-      const nextFrame = Math.min(range.end, range.start + Math.floor(elapsedSec * range.fps));
-      setFrame(nextFrame);
-      if (nextFrame < range.end) {
-        raf = requestAnimationFrame(tick);
-      }
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [key, range.start, range.end, range.fps]);
-
-  const col = frame % COLS;
-  const row = Math.floor(frame / COLS);
-  const posX = (col / (COLS - 1)) * 100;
-  const posY = (row / (ROWS - 1)) * 100;
+  const key = value <= 0 ? 0 : value >= 3 ? 3 : Math.round(value);
+  const label = key === 0 ? 'GO!' : String(key);
+  const litCount = key === 3 ? 1 : key === 2 ? 2 : 3;
+  const stateClass =
+    key === 0
+      ? 'is-go'
+      : key === 1
+        ? 'is-one'
+        : key === 2
+          ? 'is-two'
+          : 'is-three';
 
   return (
-    <>
-      <div
-        className="countdown-sprite"
-        aria-hidden="true"
-        style={{ backgroundPosition: `${posX}% ${posY}%` }}
-      />
-      <span className="sr-only">{key === 0 ? 'GO!' : key}</span>
-    </>
+    <div key={key} className={`countdown-px-wrap ${stateClass}`}>
+      <div className="countdown-px-housing" aria-hidden="true">
+        <span className="countdown-px-outline" />
+        <span className="countdown-px-bevel" />
+        <span className="countdown-px-fill" />
+        <div className="countdown-px-checker countdown-px-checker--top" />
+        <div className="countdown-px-inner">
+          <div className="countdown-px-lights">
+            {[0, 1, 2].map((idx) => (
+              <span
+                key={idx}
+                className={`countdown-px-bulb ${idx < litCount ? 'is-lit' : ''}`}
+              />
+            ))}
+          </div>
+          <div className="countdown-px-value">{label}</div>
+        </div>
+        <div className="countdown-px-checker countdown-px-checker--bottom" />
+      </div>
+      <span className="sr-only">{label}</span>
+    </div>
   );
 }
